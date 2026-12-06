@@ -87,6 +87,9 @@ impl History {
     }
 
     fn frecency(&self, id: &str, now: u64) -> f64 {
+        if id == SETTINGS_ID {
+            return 0.0; // 0.1.1 recorded settings opens; they must not pin the row to the top
+        }
         let Some(e) = self.entries.get(id) else { return 0.0 };
         let age = now.saturating_sub(e.last);
         let w = match age {
@@ -179,6 +182,18 @@ mod tests {
     fn settings_entry_found_by_stride() {
         let apps = filter_scan(vec![app("1", "Firefox"), app("2", "Settings")], &[], None).unwrap();
         assert_eq!(rank(&apps, "stride", &h0(), NOW, 8)[0].id, SETTINGS_ID);
+    }
+
+    // 0.1.1 recorded settings opens in history.json; they must not pin the row to the top.
+    #[test]
+    fn settings_never_ranks_by_history() {
+        let apps = filter_scan(vec![app("1", "Zed")], &[], None).unwrap();
+        let mut h = History::default();
+        for _ in 0..6 {
+            h.record(SETTINGS_ID, NOW - 60 * DAY);
+        }
+        h.record("1", NOW - 60 * DAY);
+        assert_eq!(names(rank(&apps, "", &h, NOW, 8)), ["Zed", "Stride settings"]);
     }
 
     // Launching Stride from Stride does nothing useful; its own Start menu entry is left out.

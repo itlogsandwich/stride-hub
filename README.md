@@ -104,7 +104,7 @@ For anything `config.toml` doesn't cover, such as row height, icon size, spacing
 .icon { width: 36px; height: 36px; }
 ```
 
-The colours and sizes from `config.toml` are CSS variables you can override too: `--width`, `--radius`, `--opacity`, `--bg`, `--text`, `--muted`, `--selected`, `--insert-accent`, `--normal-accent`, `--font`, `--mono-font` and `--query-size`. To see every class Stride uses, read [`src-tauri/ui/style.css`](src-tauri/ui/style.css).
+The colours and sizes from `config.toml` are CSS variables you can override too: `--radius`, `--opacity`, `--bg`, `--text`, `--muted`, `--selected`, `--insert-accent`, `--normal-accent`, `--font`, `--mono-font` and `--query-size`. Set the panel width in `config.toml`, because the window is sized from it. To see every class Stride uses, read [`src-tauri/ui/style.css`](src-tauri/ui/style.css).
 
 ## Good to know
 

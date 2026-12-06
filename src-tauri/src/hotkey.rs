@@ -253,12 +253,20 @@ pub fn start(initial: Hotkey, on_fire: impl Fn() + Send + 'static) {
         .expect("spawn hotkey thread");
 }
 
+/// The helper exits before Tauri sets DPI awareness, so set it here: otherwise window and
+/// monitor rects come back scaled and rounded, and the full-screen check can miss by a pixel.
+fn make_dpi_aware() {
+    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
 /// Windows stops calling a keyboard hook while a WebView2 window of the *same process* has
 /// focus (tauri-apps/wry#1761), so the hook lives in a helper copy of this exe and reports
 /// over a pipe. Run as `<exe> --hotkey-helper <hotkey>`; each stdin line replaces the hotkey;
 /// stdin closing (the app quit or crashed) ends the helper.
 pub fn run_helper(initial: &str) -> ! {
     use std::io::Write;
+    make_dpi_aware();
     let h = parse(initial).or_else(|_| parse("win+space")).expect("valid fallback");
     start(h, || {
         let mut out = std::io::stdout().lock();
@@ -409,6 +417,15 @@ mod tests {
         let mut h = Held::default();
         assert_eq!(d(true, 0x20, true, false, u32::MAX - 10, &mut h), Decision::Fire);
         assert_eq!(d(true, 0x20, true, false, 20, &mut h), Decision::Swallow);
+    }
+
+    // The helper must see real pixels, or scaled-and-rounded rects can make a full-screen game
+    // look 1 px short of its monitor.
+    #[test]
+    fn helper_becomes_per_monitor_dpi_aware() {
+        use windows::Win32::UI::HiDpi::{AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetThreadDpiAwarenessContext};
+        make_dpi_aware();
+        assert!(unsafe { AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.as_bool());
     }
 
     // Rects are (left, top, right, bottom); MON is a 1920x1080 monitor.

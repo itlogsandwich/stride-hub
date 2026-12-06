@@ -171,7 +171,8 @@ fn read(path: &Path) -> Loaded {
 /// The user's optional `style.css` next to config.toml, applied over Stride's own styles.
 /// Missing or unreadable means no custom styles; CSS can only change looks, never break Stride.
 pub fn read_style(dir: &Path) -> String {
-    std::fs::read_to_string(dir.join("style.css")).unwrap_or_default()
+    let css = std::fs::read_to_string(dir.join("style.css")).unwrap_or_default();
+    css.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(css)
 }
 
 /// Load the config, writing the commented defaults first if the file doesn't exist.
@@ -327,6 +328,9 @@ down = [\"j\"]
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(read_style(&dir), "");
         std::fs::write(dir.join("style.css"), ".row { padding: 12px }").unwrap();
+        assert_eq!(read_style(&dir), ".row { padding: 12px }");
+        // Notepad's "UTF-8 with BOM": the BOM would glue onto the first selector and break it.
+        std::fs::write(dir.join("style.css"), "\u{feff}.row { padding: 12px }").unwrap();
         assert_eq!(read_style(&dir), ".row { padding: 12px }");
         std::fs::write(dir.join("style.css"), [0xff, 0xfe, 0x00]).unwrap(); // not UTF-8
         assert_eq!(read_style(&dir), "");

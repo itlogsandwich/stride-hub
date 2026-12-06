@@ -63,8 +63,9 @@ fn refresh_index(app: &AppHandle) {
         let scanned = apps::enumerate(&icons);
         // Stride's own logo for its settings row; inside the icon cache so the page may load it.
         let logo = icons.join("stride-settings.png");
-        if !logo.exists() {
-            let _ = std::fs::write(&logo, include_bytes!("../icons/64x64.png"));
+        const LOGO: &[u8] = include_bytes!("../icons/64x64.png");
+        if std::fs::read(&logo).ok().as_deref() != Some(LOGO) {
+            let _ = std::fs::write(&logo, LOGO); // also refreshes it after a logo change
         }
         if let Some(apps) = search::filter_scan(scanned, &exclude, logo.exists().then_some(logo)) {
             *state.index.lock().unwrap() = apps;
@@ -155,9 +156,12 @@ fn launch(id: String, app: AppHandle, state: State<AppState>) -> Result<(), Stri
         let name = name.ok_or_else(|| "That app is no longer installed".to_string())?;
         apps::shell_open(&format!("shell:AppsFolder\\{id}")).map_err(|_| format!("Couldn't open {name}"))?;
     }
-    let mut history = state.history.lock().unwrap();
-    history.record(&id, now());
-    history.save(&state.history_path);
+    // Opening settings isn't a launch; counting it would push real apps down the list.
+    if id != search::SETTINGS_ID {
+        let mut history = state.history.lock().unwrap();
+        history.record(&id, now());
+        history.save(&state.history_path);
+    }
     window::hide(&app);
     Ok(())
 }

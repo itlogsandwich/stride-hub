@@ -1,5 +1,6 @@
 // The launcher page: renders results and turns keymap actions into Rust calls (spec §6, §7).
 import { createKeymap } from './keymap.js';
+import { themeCss } from './theme.js';
 
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -35,14 +36,7 @@ function kbd(text) {
 }
 
 function applyTheme(t) {
-  const s = document.documentElement.style;
-  const vars = {
-    '--width': `${t.width}px`, '--radius': `${t.radius}px`, '--opacity': t.opacity,
-    '--bg': t.background, '--text': t.text, '--muted': t.muted, '--selected': t.selected,
-    '--insert-accent': t.insertAccent, '--normal-accent': t.normalAccent,
-    '--font': `"${t.font}"`, '--mono-font': `"${t.monoFont}"`, '--query-size': `${t.querySize}px`,
-  };
-  for (const [k, v] of Object.entries(vars)) s.setProperty(k, String(v));
+  $('theme').textContent = themeCss(t);
   document.body.classList.toggle('blur', t.blur);
   document.body.classList.toggle('solid', !t.blur);
 }
