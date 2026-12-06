@@ -1,0 +1,120 @@
+<p align="center"><img src="src-tauri/icons/128x128@2x.png" width="96" alt="Stride logo: a winding path leading to a warm light"></p>
+
+# Stride
+
+**Tired of Windows, but can't switch to Linux or macOS?** Stride is a cozy, keyboard-first app launcher for Windows, inspired by [Walker](https://github.com/abenz1267/walker).
+
+Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>. Stride sits next to Windows instead of replacing anything: the Start menu, Windows Search and every other <kbd>Win</kbd> shortcut keep working as usual.
+
+## Features
+
+- **Opens instantly on <kbd>Win</kbd>+<kbd>Space</kbd>** (or any hotkey you choose).
+- **Finds every installed app**: regular programs and Microsoft Store apps, the same list as the Start menu, with their icons.
+- **Fuzzy search that learns**: apps you open often rise to the top, but a good match always beats a habit.
+- **Vim-style keys**: type to search, then `jk` to switch to normal mode and move with `j`/`k`.
+- **Frosted-glass panel** in a calm dark theme, with quiet hints that stay out of the way.
+- **One settings file** for the hotkey, every key, colours, fonts and sizes. A typo never breaks it.
+- **Stays out of your way**: skips full-screen games and videos, lives in the tray, starts at login.
+
+## Install
+
+1. Download `Stride_x.y.z_x64-setup.exe` from the [releases page](https://github.com/itlogsandwich/stride-hub/releases).
+2. Run it. It installs for your user only and needs no admin rights.
+3. Press <kbd>Win</kbd>+<kbd>Space</kbd>.
+
+The installer isn't code-signed yet, so Windows SmartScreen may warn you. Click **More info**, then **Run anyway**.
+
+Requires **Windows 11 22H2 or later**.
+
+## Keys
+
+Stride opens ready for typing (**INSERT** mode).
+
+| Insert mode | |
+|---|---|
+| type | filter the list |
+| <kbd>↑</kbd> <kbd>↓</kbd> | move |
+| <kbd>Enter</kbd> | open the selected app |
+| <kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>9</kbd> | open the app in that row |
+| `jk` (quickly) | switch to normal mode |
+| <kbd>Esc</kbd> | close |
+
+| Normal mode | |
+|---|---|
+| `j` / `k` (or <kbd>↓</kbd> / <kbd>↑</kbd>) | move |
+| `gg` / `G` | first / last row |
+| `l`, <kbd>→</kbd> or <kbd>Enter</kbd> | open the selected app |
+| `1`–`9` | open the app in that row |
+| `i` | back to typing, keeping your search |
+| `?` | show every key |
+| <kbd>Esc</kbd> | close |
+
+Clicking outside the panel, or pressing the hotkey again, also closes it.
+
+## Settings
+
+Everything lives in `%APPDATA%\stride\config.toml`. Open it from the tray menu with **Edit config**. The file is created on first run, with a comment on every setting. Changes apply the next time you open Stride, with no restart.
+
+```toml
+hotkey = "win+space"            # e.g. "alt+space", "ctrl+shift+k"
+start_mode = "insert"           # or "normal"
+
+[keys]
+normal_sequence = "jk"          # letters that switch to normal mode
+sequence_timeout_ms = 300
+
+[keys.normal]
+down = ["j", "Down"]            # remap anything
+
+[theme]
+width = 580
+blur = true                     # frosted glass
+opacity = 0.80
+background = "#1c1c24"
+font = "Segoe UI Variable Text"
+```
+
+If you make a mistake, Stride uses the default for that part and shows a one-line error naming it.
+
+## Good to know
+
+- **Admin windows:** Windows doesn't let normal apps see keys typed into windows running as administrator, so the hotkey does nothing while one of those has focus.
+- **Keyboard layouts:** <kbd>Win</kbd>+<kbd>Space</kbd> normally switches keyboard layouts. Stride takes it over; <kbd>Ctrl</kbd>+<kbd>Shift</kbd> still switches layouts, or choose another hotkey.
+- **Full screen:** while a game, video or presentation is full screen, the hotkey is left alone.
+- **Uninstalling** keeps your settings in `%APPDATA%\stride`; delete that folder for a clean slate.
+
+## Build from source
+
+You need [Rust](https://rustup.rs) (stable, MSVC) and the Tauri CLI:
+
+```sh
+cargo install tauri-cli --version "^2" --locked
+cargo tauri build            # installer in src-tauri/target/release/bundle/nsis/
+```
+
+Run the tests:
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml
+node --test ui/*.test.js
+```
+
+The window is plain HTML/CSS/JS in `ui/`. Everything that talks to Windows is Rust in `src-tauri/src/`:
+
+| File | Job |
+|---|---|
+| `hotkey.rs` | the global hotkey |
+| `apps.rs` | finding apps, icons, launching |
+| `search.rs` | ranking |
+| `config.rs` | settings |
+| `window.rs`, `tray.rs` | the window and the tray |
+
+The hotkey runs in a small helper copy of the program, because Windows stops delivering key events to an app while its own web-view window has focus ([tauri-apps/wry#1761](https://github.com/tauri-apps/wry/issues/1761)).
+
+## Credits
+
+Inspired by [Walker](https://github.com/abenz1267/walker) for Linux, and by macOS Spotlight. Stride is an independent project, not affiliated with either. Built with [Tauri](https://tauri.app).
+
+## License
+
+[MIT](LICENSE)

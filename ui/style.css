@@ -1,0 +1,167 @@
+/* Every look value is a custom property; app.js overwrites them from config.toml [theme]. */
+:root {
+  --width: 580px;
+  --radius: 16px;
+  --opacity: 0.8;
+  --bg: #1c1c24;
+  --text: #eeeeee;
+  --muted: #999999;
+  --selected: rgba(255, 255, 255, 0.12);
+  --insert-accent: #3a6ea5;
+  --normal-accent: #7aa36b;
+  --font: "Segoe UI Variable Text";
+  --mono-font: "Cascadia Mono";
+  --query-size: 22px;
+  --line: rgba(255, 255, 255, 0.08);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { background: transparent; overflow: hidden; }
+
+body {
+  font-family: var(--font), "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  user-select: none;
+  cursor: default;
+}
+
+.panel {
+  width: var(--width);
+  background: color-mix(in srgb, var(--bg) calc(var(--opacity) * 100%), transparent);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+/* Blur on: Windows draws ~8 px corners and the shadow; follow its curve so the border isn't clipped. */
+body.blur .panel { border-radius: 8px; }
+
+/* Blur off: a plain window, so the page draws the configured radius and its own shadow. */
+body.solid { padding: 24px; }
+body.solid .panel {
+  border-radius: var(--radius);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.search svg { width: 18px; height: 18px; flex: none; opacity: 0.5; }
+
+#q {
+  flex: 1;
+  min-width: 0;
+  font: 300 var(--query-size) / 1.25 var(--font), "Segoe UI", sans-serif;
+  color: var(--text);
+  background: none;
+  border: 0;
+  outline: 0;
+  caret-color: var(--text);
+}
+body.normal #q { caret-color: transparent; }
+
+#rows { list-style: none; padding: 6px; }
+#rows[hidden] { display: none; }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+.row.sel { background: var(--selected); }
+
+.icon { width: 32px; height: 32px; flex: none; border-radius: 8px; object-fit: contain; }
+.tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.1);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.text { flex: 1; min-width: 0; }
+.name, .detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name { font-size: 14px; }
+.detail { font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+.hint {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font: 11px var(--mono-font), Consolas, monospace;
+  opacity: 0.75;
+}
+.row.sel .hint { color: var(--text); opacity: 1; font-family: var(--font), "Segoe UI", sans-serif; }
+
+.empty { padding: 10px 14px; color: var(--muted); font-size: 13px; }
+
+.error {
+  padding: 7px 20px;
+  font-size: 12px;
+  color: #e8a6a6;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+  color: var(--muted);
+}
+.push { margin-left: auto; display: inline-flex; align-items: center; }
+
+kbd {
+  font: 11px var(--mono-font), Consolas, monospace;
+  color: #d6d6de;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  margin-right: 6px;
+}
+
+.mode {
+  font: 600 10px var(--mono-font), Consolas, monospace;
+  letter-spacing: 0.08em;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.mode.insert {
+  color: color-mix(in srgb, var(--insert-accent) 50%, white);
+  background: color-mix(in srgb, var(--insert-accent) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--insert-accent) 45%, transparent);
+}
+.mode.normal {
+  color: color-mix(in srgb, var(--normal-accent) 55%, white);
+  background: color-mix(in srgb, var(--normal-accent) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--normal-accent) 40%, transparent);
+}
+
+.help { display: flex; gap: 32px; padding: 12px 20px 14px; font-size: 12px; }
+.help[hidden] { display: none; }
+.help section { flex: 1; }
+.help h2 {
+  font: 600 10px var(--mono-font), Consolas, monospace;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.help .b { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; }
+.help .b span:first-child { color: var(--muted); }
+.help kbd { margin: 0 0 0 4px; }
+
+body.nohints .hint, body.nohints .bar { display: none; }

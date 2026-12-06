@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Stride</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="blur">
+  <main class="panel">
+    <div class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="q" type="text" spellcheck="false" autocomplete="off" aria-label="Search apps" aria-controls="rows">
+    </div>
+    <ul id="rows" role="listbox" aria-label="Apps"></ul>
+    <div id="help" class="help" hidden></div>
+    <div id="error" class="error" role="alert" hidden></div>
+    <footer class="bar">
+      <span id="mode" class="mode"></span>
+      <span id="count" class="muted"></span>
+      <span class="push"><kbd id="helpkey">?</kbd>keys</span>
+    </footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+# Stride settings. Edits apply the next time the launcher opens; no restart needed.
+# A mistake never stops the launcher: the broken part falls back to its default and
+# the launcher shows a one-line error naming it.
+
+# Shortcut that opens the launcher. Modifiers: win, ctrl, alt, shift.
+# Keys: space, a-z, 0-9, f1-f12, enter, tab. Example: "alt+space".
+hotkey = "win+space"
+
+# Mode the launcher opens in: "insert" (type to search) or "normal" (vim keys).
+start_mode = "insert"
+
+[behavior]
+# How many apps to list at once (1-20).
+max_results = 8
+# Show the "l open" row hint and the bottom bar.
+show_hints = true
+# Apps to hide, as name patterns. * matches anything; case is ignored.
+exclude = ["Uninstall*"]
+
+[keys]
+# Typing these letters quickly in insert mode switches to normal mode (1-4 letters).
+normal_sequence = "jk"
+# Longest pause allowed between those letters, in milliseconds (50-2000).
+sequence_timeout_ms = 300
+
+# Keys while typing. Names: Up, Down, Left, Right, Enter, Escape, Tab, or a single character.
+# Alt+1 to Alt+9 always open the app in that row.
+[keys.insert]
+# Move the selection up.
+up = ["Up"]
+# Move the selection down.
+down = ["Down"]
+# Open the selected app.
+open = ["Enter"]
+# Close the launcher.
+close = ["Escape"]
+
+# Keys in normal mode. Several letters, like "gg", are pressed one after another.
+# 1 to 9 always open the app in that row.
+[keys.normal]
+# Move the selection down.
+down = ["j", "Down"]
+# Move the selection up.
+up = ["k", "Up"]
+# Jump to the first row.
+top = ["gg"]
+# Jump to the last row.
+bottom = ["G"]
+# Open the selected app.
+open = ["l", "Right", "Enter"]
+# Go back to typing, keeping the search text.
+insert = ["i"]
+# Show or hide the list of keys.
+help = ["?"]
+# Close the launcher.
+close = ["Escape"]
+
+[theme]
+# Panel width in pixels (300-1600).
+width = 580
+# Corner radius in pixels. Used only when blur = false; with blur, Windows draws ~8 px corners.
+radius = 16
+# Frosted-glass background (Windows 11 Acrylic).
+blur = true
+# Panel background opacity, 0.0 (clear) to 1.0 (solid).
+opacity = 0.80
+# Panel background color.
+background = "#1c1c24"
+# Main text color.
+text = "#eeeeee"
+# Secondary text color: details, counts, hints.
+muted = "#999999"
+# Background of the selected row.
+selected = "rgba(255,255,255,0.12)"
+# Accent of the INSERT mode badge.
+insert_accent = "#3a6ea5"
+# Accent of the NORMAL mode badge.
+normal_accent = "#7aa36b"
+# Font for names and labels.
+font = "Segoe UI Variable Text"
+# Font for keys and the mode badge.
+mono_font = "Cascadia Mono"
+# Size of the search text in pixels.
+query_size = 22
