@@ -189,7 +189,7 @@ fn main() {
         })
         .on_window_event(|w, event| {
             if let WindowEvent::Focused(false) = event {
-                let _ = w.hide();
+                window::hide_if_focus_left(w.app_handle());
             }
         })
         .run(tauri::generate_context!())

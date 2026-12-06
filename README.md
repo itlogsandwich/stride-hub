@@ -1,10 +1,12 @@
-<p align="center"><img src="src-tauri/icons/128x128@2x.png" width="96" alt="Stride logo: a winding path leading to a warm light"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/itlogsandwich/stride-hub/main/src-tauri/icons/128x128@2x.png" width="96" alt="Stride logo: a winding path leading to a warm light"></p>
 
 # Stride
 
 **Tired of Windows, but can't switch to Linux or macOS?** Stride is a cozy, keyboard-first app launcher for Windows, inspired by [Walker](https://github.com/abenz1267/walker).
 
 Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>. Stride sits next to Windows instead of replacing anything: the Start menu, Windows Search and every other <kbd>Win</kbd> shortcut keep working as usual.
+
+<p align="center"><img src="https://raw.githubusercontent.com/itlogsandwich/stride-hub/main/docs/screenshots/search.png" width="600" alt="Stride's frosted-glass panel searching for 'win', listing Windows apps with their icons and Alt+1 to Alt+8 quick-pick hints"></p>
 
 ## Features
 
@@ -22,7 +24,16 @@ Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>.
 2. Run it. It installs for your user only and needs no admin rights.
 3. Press <kbd>Win</kbd>+<kbd>Space</kbd>.
 
-The installer isn't code-signed yet, so Windows SmartScreen may warn you. Click **More info**, then **Run anyway**.
+The installer isn't code-signed yet, so Windows SmartScreen may warn about a downloaded copy. Click **More info**, then **Run anyway**.
+
+Or build it with Cargo (needs [Rust](https://rustup.rs) with the MSVC toolchain):
+
+```sh
+cargo install stride-hub
+stride
+```
+
+This installs `stride.exe` into `~/.cargo/bin`. Turn on **Start at login** from its tray menu.
 
 Requires **Windows 11 22H2 or later**.
 
@@ -50,6 +61,11 @@ Stride opens ready for typing (**INSERT** mode).
 | <kbd>Esc</kbd> | close |
 
 Clicking outside the panel, or pressing the hotkey again, also closes it.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/itlogsandwich/stride-hub/main/docs/screenshots/normal-mode.png" width="420" alt="Normal mode: the green NORMAL badge, number hints on each row, and 'l open' on the selected row">
+  <img src="https://raw.githubusercontent.com/itlogsandwich/stride-hub/main/docs/screenshots/keys.png" width="420" alt="The key list shown by pressing ?, with insert-mode and normal-mode keys side by side">
+</p>
 
 ## Settings
 
@@ -96,10 +112,10 @@ Run the tests:
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml
-node --test ui/*.test.js
+node --test src-tauri/ui/*.test.js
 ```
 
-The window is plain HTML/CSS/JS in `ui/`. Everything that talks to Windows is Rust in `src-tauri/src/`:
+The window is plain HTML/CSS/JS in `src-tauri/ui/`. Everything that talks to Windows is Rust in `src-tauri/src/`:
 
 | File | Job |
 |---|---|

@@ -68,6 +68,23 @@ pub fn hide(app: &AppHandle) {
     }
 }
 
+/// Hide on a real click-away only. While opening, the window hands focus to its own web
+/// page and reports a lost-focus blip; hiding on that left Stride focused but invisible.
+pub fn hide_if_focus_left(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(w) = main_window(&a) else { return };
+            let ours = w.hwnd().is_ok_and(|h| unsafe { GetForegroundWindow() } == h);
+            if !ours {
+                let _ = w.hide();
+            }
+        });
+    });
+}
+
 pub fn toggle(app: &AppHandle) {
     match main_window(app).map(|w| w.is_visible().unwrap_or(false)) {
         Some(true) => hide(app),
