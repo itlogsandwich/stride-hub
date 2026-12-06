@@ -11,6 +11,7 @@ const ACTIONS = {
   close: { type: 'close' },
   help: { type: 'help' },
   insert: { type: 'mode', mode: 'insert' },
+  settings: { type: 'settings' },
 };
 
 // "Enter"/"ArrowDown"/"F2" are one named key; "gg" is a sequence of characters.

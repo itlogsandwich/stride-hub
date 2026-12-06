@@ -54,6 +54,8 @@ insert = ["i"]
 help = ["?"]
 # Close the launcher.
 close = ["Escape"]
+# Open this settings file.
+settings = [","]
 
 [theme]
 # Panel width in pixels (300-1600).

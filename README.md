@@ -58,6 +58,7 @@ Stride opens ready for typing (**INSERT** mode).
 | `1`–`9` | open the app in that row |
 | `i` | back to typing, keeping your search |
 | `?` | show every key |
+| `,` | open the settings file |
 | <kbd>Esc</kbd> | close |
 
 Clicking outside the panel, or pressing the hotkey again, also closes it.
@@ -69,7 +70,7 @@ Clicking outside the panel, or pressing the hotkey again, also closes it.
 
 ## Settings
 
-Everything lives in `%APPDATA%\stride\config.toml`. Open it from the tray menu with **Edit config**. The file is created on first run, with a comment on every setting. Changes apply the next time you open Stride, with no restart.
+Everything lives in `%APPDATA%\stride\config.toml`. To open it, type `stride` in the panel and pick **Stride settings**, press `,` in normal mode, or use **Edit config** in the tray menu. The file is created on first run, with a comment on every setting. Changes apply the next time you open Stride, with no restart.
 
 ```toml
 hotkey = "win+space"            # e.g. "alt+space", "ctrl+shift+k"
@@ -92,11 +93,24 @@ font = "Segoe UI Variable Text"
 
 If you make a mistake, Stride uses the default for that part and shows a one-line error naming it.
 
+## Custom styles
+
+For anything `config.toml` doesn't cover, such as row height, icon size, spacing or fonts, create `%APPDATA%\stride\style.css`. Stride applies it on top of its own styles every time the panel opens. Delete the file to get the default look back.
+
+```css
+/* A warmer highlight and roomier rows */
+:root { --selected: #e9a54b33; }
+.row  { padding: 12px 14px; }
+.icon { width: 36px; height: 36px; }
+```
+
+The colours and sizes from `config.toml` are CSS variables you can override too: `--width`, `--radius`, `--opacity`, `--bg`, `--text`, `--muted`, `--selected`, `--insert-accent`, `--normal-accent`, `--font`, `--mono-font` and `--query-size`. To see every class Stride uses, read [`src-tauri/ui/style.css`](src-tauri/ui/style.css).
+
 ## Good to know
 
 - **Admin windows:** Windows doesn't let normal apps see keys typed into windows running as administrator, so the hotkey does nothing while one of those has focus.
 - **Keyboard layouts:** <kbd>Win</kbd>+<kbd>Space</kbd> normally switches keyboard layouts. Stride takes it over; <kbd>Ctrl</kbd>+<kbd>Shift</kbd> still switches layouts, or choose another hotkey.
-- **Full screen:** while a game, video or presentation is full screen, the hotkey is left alone.
+- **Full screen:** while the window you're using is full screen (a game, video or presentation), the hotkey is left alone. A full-screen app on another monitor doesn't block it.
 - **Uninstalling** keeps your settings in `%APPDATA%\stride`; delete that folder for a clean slate.
 
 ## Build from source

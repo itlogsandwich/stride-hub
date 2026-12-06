@@ -99,12 +99,20 @@ impl History {
     }
 }
 
-/// The new index from a fresh scan, minus `behavior.exclude`; `None` when the scan found
-/// nothing (it failed), so the caller keeps the list it has.
-pub fn filter_scan(mut scanned: Vec<App>, exclude: &[String]) -> Option<Vec<App>> {
+/// Id of the built-in "Stride settings" entry; `launch` opens config.toml for it.
+pub const SETTINGS_ID: &str = "stride:settings";
+
+/// The new index from a fresh scan plus the built-in settings entry, minus `behavior.exclude`;
+/// `None` when the scan found nothing (it failed), so the caller keeps the list it has.
+pub fn filter_scan(mut scanned: Vec<App>, exclude: &[String], settings_icon: Option<PathBuf>) -> Option<Vec<App>> {
     if scanned.is_empty() {
         return None;
     }
+    let (name, detail) = ("Stride settings".into(), "Edit config.toml".into());
+    // Stride's own Start menu entry: opening Stride from Stride does nothing useful. The
+    // installer registers it under the app identifier from tauri.conf.json.
+    scanned.retain(|a| a.id != "dev.stride.launcher" && !a.id.to_ascii_lowercase().ends_with(r"\stride.exe"));
+    scanned.push(App { id: SETTINGS_ID.into(), name, detail, icon: settings_icon });
     scanned.retain(|a| !exclude.iter().any(|p| wildcard(p, &a.name)));
     Some(scanned)
 }
@@ -154,14 +162,46 @@ mod tests {
 
     #[test]
     fn scan_filters_excluded_apps() {
-        let kept = filter_scan(vec![app("1", "Uninstall Foo"), app("2", "Foo")], &["Uninstall*".into()]).unwrap();
-        assert_eq!(names(kept.iter().collect()), ["Foo"]);
+        let kept = filter_scan(vec![app("1", "Uninstall Foo"), app("2", "Foo")], &["Uninstall*".into()], None).unwrap();
+        assert_eq!(names(kept.iter().collect()), ["Foo", "Stride settings"]);
+    }
+
+    #[test]
+    fn filter_scan_adds_settings_entry() {
+        let apps = filter_scan(vec![app("1", "Firefox")], &[], None).unwrap();
+        let settings: Vec<_> = apps.iter().filter(|a| a.id == SETTINGS_ID).collect();
+        assert_eq!(settings.len(), 1);
+        assert_eq!(settings[0].name, "Stride settings");
+        assert_eq!(settings[0].detail, "Edit config.toml");
+    }
+
+    #[test]
+    fn settings_entry_found_by_stride() {
+        let apps = filter_scan(vec![app("1", "Firefox"), app("2", "Settings")], &[], None).unwrap();
+        assert_eq!(rank(&apps, "stride", &h0(), NOW, 8)[0].id, SETTINGS_ID);
+    }
+
+    // Launching Stride from Stride does nothing useful; its own Start menu entry is left out.
+    #[test]
+    fn stride_itself_is_left_out() {
+        let me = App { id: r"{6D809377-6AF0-444B-8957-A3773F02200E}\Stride\stride.exe".into(), name: "Stride".into(), detail: String::new(), icon: None };
+        let installed = App { id: "dev.stride.launcher".into(), name: "Stride".into(), detail: String::new(), icon: None };
+        let apps = filter_scan(vec![me, installed, app("1", "Firefox")], &[], None).unwrap();
+        assert!(apps.iter().all(|a| a.name != "Stride"));
+        assert_eq!(rank(&apps, "stride", &h0(), NOW, 8)[0].id, SETTINGS_ID);
+    }
+
+    // Users' exclude patterns apply to it like any app.
+    #[test]
+    fn exclude_can_hide_settings_entry() {
+        let apps = filter_scan(vec![app("1", "Firefox")], &["Stride*".into()], None).unwrap();
+        assert!(apps.iter().all(|a| a.id != SETTINGS_ID));
     }
 
     // A failed scan (Apps folder unavailable) must not replace a good index with nothing.
     #[test]
     fn empty_scan_keeps_the_old_index() {
-        assert!(filter_scan(vec![], &[]).is_none());
+        assert!(filter_scan(vec![], &[], None).is_none());
     }
 
     #[test]

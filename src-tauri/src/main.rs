@@ -59,8 +59,14 @@ fn refresh_index(app: &AppHandle) {
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         let exclude = state.loaded.lock().unwrap().config.behavior.exclude.clone();
-        let scanned = apps::enumerate(&paths::cache_dir().join("icons"));
-        if let Some(apps) = search::filter_scan(scanned, &exclude) {
+        let icons = paths::cache_dir().join("icons");
+        let scanned = apps::enumerate(&icons);
+        // Stride's own logo for its settings row; inside the icon cache so the page may load it.
+        let logo = icons.join("stride-settings.png");
+        if !logo.exists() {
+            let _ = std::fs::write(&logo, include_bytes!("../icons/64x64.png"));
+        }
+        if let Some(apps) = search::filter_scan(scanned, &exclude, logo.exists().then_some(logo)) {
             *state.index.lock().unwrap() = apps;
             // The page refreshes only if it shows no rows yet (first run), never under the user.
             let _ = app.emit("index_updated", ());
@@ -108,16 +114,25 @@ fn apply_config(app: &AppHandle, loaded: &Loaded) {
     }
 }
 
-/// Called by the page each time the panel opens: picks up config edits (spec §8) and
-/// refreshes the app list in the background.
+/// What the page gets on every open: the config plus the user's `style.css`.
+#[derive(serde::Serialize)]
+struct Panel {
+    #[serde(flatten)]
+    loaded: Loaded,
+    css: String,
+}
+
+/// Called by the page each time the panel opens: picks up config and style edits (spec §8)
+/// and refreshes the app list in the background.
 #[tauri::command]
-fn get_config(app: AppHandle, state: State<AppState>) -> Loaded {
+fn get_config(app: AppHandle, state: State<AppState>) -> Panel {
     if let Some(fresh) = state.watcher.lock().unwrap().reload_if_changed() {
         apply_config(&app, &fresh);
         *state.loaded.lock().unwrap() = fresh;
     }
     refresh_index(&app);
-    state.loaded.lock().unwrap().clone()
+    let css = config::read_style(&paths::config_dir());
+    Panel { loaded: state.loaded.lock().unwrap().clone(), css }
 }
 
 #[tauri::command]
@@ -131,9 +146,15 @@ fn search(query: String, state: State<AppState>) -> Vec<Row> {
 // async: runs off the main thread, so a slow shell launch never freezes the panel.
 #[tauri::command(async)]
 fn launch(id: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    let name = state.index.lock().unwrap().iter().find(|a| a.id == id).map(|a| a.name.clone());
-    let name = name.ok_or_else(|| "That app is no longer installed".to_string())?;
-    apps::shell_open(&format!("shell:AppsFolder\\{id}")).map_err(|_| format!("Couldn't open {name}"))?;
+    if id == search::SETTINGS_ID {
+        // Checked before the index lookup, so `,` works even before the first scan finishes.
+        let config = paths::config_dir().join("config.toml");
+        apps::shell_open(&config.to_string_lossy()).map_err(|_| "Couldn't open config.toml".to_string())?;
+    } else {
+        let name = state.index.lock().unwrap().iter().find(|a| a.id == id).map(|a| a.name.clone());
+        let name = name.ok_or_else(|| "That app is no longer installed".to_string())?;
+        apps::shell_open(&format!("shell:AppsFolder\\{id}")).map_err(|_| format!("Couldn't open {name}"))?;
+    }
     let mut history = state.history.lock().unwrap();
     history.record(&id, now());
     history.save(&state.history_path);

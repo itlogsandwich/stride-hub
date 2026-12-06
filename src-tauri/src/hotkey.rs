@@ -2,20 +2,19 @@
 //! take Win+Space from the shell, so the hook swallows the key itself.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering::SeqCst};
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
-use windows::Win32::UI::Shell::{
-    QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+    CallNextHookEx, DispatchMessageW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowRect, HC_ACTION,
+    IsZoomed, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
     PostThreadMessageW, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN,
     WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
@@ -84,7 +83,6 @@ static ACTIVE: AtomicU64 = AtomicU64::new(0);
 /// The hotkey's key while it is held down, and when it last went down (`Held`).
 static HELD_VK: AtomicU16 = AtomicU16::new(0);
 static HELD_AT: AtomicU32 = AtomicU32::new(0);
-static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 const WM_FIRE: u32 = WM_APP + 1;
 /// Unassigned virtual key, sent so releasing Win doesn't open Start (AutoHotkey's trick).
@@ -165,7 +163,9 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
             let h = unpack(ACTIVE.load(SeqCst));
             let mut held = Held { vk: HELD_VK.load(SeqCst), at: HELD_AT.load(SeqCst) };
             let mods_held = vk == h.vk && mods_match(h);
-            let decision = decide(down, vk, h, mods_held, FULLSCREEN.load(SeqCst), kb.time, &mut held);
+            // Only checked on a hotkey match: cheap user32 calls, but no need on every key.
+            let fullscreen = down && mods_held && foreground_is_fullscreen();
+            let decision = decide(down, vk, h, mods_held, fullscreen, kb.time, &mut held);
             HELD_VK.store(held.vk, SeqCst);
             HELD_AT.store(held.at, SeqCst);
             match decision {
@@ -190,12 +190,32 @@ fn send_mask_key() {
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
-fn refresh_fullscreen() {
-    // A full-screen game, video or presentation gets the key instead of the launcher (spec §5.2).
-    let busy = unsafe { SHQueryUserNotificationState() }
-        .map(|s| s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE)
-        .unwrap_or(false);
-    FULLSCREEN.store(busy, SeqCst);
+/// Does a window (left, top, right, bottom) fill its monitor the way a full-screen app does?
+/// Maximized windows can fill it too when the taskbar auto-hides, but they aren't full screen.
+fn covers_monitor(win: (i32, i32, i32, i32), mon: (i32, i32, i32, i32), maximized: bool, desktop: bool) -> bool {
+    !maximized && !desktop && win.0 <= mon.0 && win.1 <= mon.1 && win.2 >= mon.2 && win.3 >= mon.3
+}
+
+/// Is the window the user is in full screen? Asked per window, not system-wide, so a game
+/// full screen on one monitor doesn't block the hotkey on another (spec §5.2).
+fn foreground_is_fullscreen() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut win = RECT::default();
+        if fg.is_invalid() || GetWindowRect(fg, &mut win).is_err() {
+            return false;
+        }
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            return false;
+        }
+        let mut buf = [0u16; 16];
+        let len = GetClassNameW(fg, &mut buf) as usize;
+        let class = String::from_utf16_lossy(&buf[..len]);
+        let desktop = class == "Progman" || class == "WorkerW";
+        let m = info.rcMonitor;
+        covers_monitor((win.left, win.top, win.right, win.bottom), (m.left, m.top, m.right, m.bottom), IsZoomed(fg).as_bool(), desktop)
+    }
 }
 
 /// Start the hook thread. `on_fire` runs on that thread, so it must only hand work off.
@@ -211,11 +231,6 @@ pub fn start(initial: Hotkey, on_fire: impl Fn() + Send + 'static) {
                 eprintln!("hotkey: SetWindowsHookExW failed: {e}");
                 return;
             }
-            // Polled off the hook thread: a slow shell call here could get the hook removed.
-            std::thread::spawn(|| loop {
-                refresh_fullscreen();
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            });
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 match msg.message {
@@ -394,5 +409,41 @@ mod tests {
         let mut h = Held::default();
         assert_eq!(d(true, 0x20, true, false, u32::MAX - 10, &mut h), Decision::Fire);
         assert_eq!(d(true, 0x20, true, false, 20, &mut h), Decision::Swallow);
+    }
+
+    // Rects are (left, top, right, bottom); MON is a 1920x1080 monitor.
+    const MON: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
+
+    #[test]
+    fn fullscreen_game_covers() {
+        assert!(covers_monitor(MON, MON, false, false));
+    }
+
+    #[test]
+    fn oversized_borderless_covers() {
+        assert!(covers_monitor((-8, -8, 1928, 1088), MON, false, false));
+    }
+
+    // Maximized windows can fill the monitor when the taskbar auto-hides; they aren't full screen.
+    #[test]
+    fn maximized_window_does_not() {
+        assert!(!covers_monitor(MON, MON, true, false));
+    }
+
+    // The owner's case: full screen on monitor A, working in a normal window on monitor B.
+    #[test]
+    fn normal_window_does_not() {
+        assert!(!covers_monitor((100, 100, 1200, 900), MON, false, false));
+        assert!(!covers_monitor((0, 0, 1920, 1040), MON, false, false)); // taskbar strip uncovered
+    }
+
+    #[test]
+    fn desktop_does_not() {
+        assert!(!covers_monitor(MON, MON, false, true));
+    }
+
+    #[test]
+    fn window_spanning_both_monitors_covers() {
+        assert!(covers_monitor((-1024, 0, 1920, 1080), MON, false, false));
     }
 }

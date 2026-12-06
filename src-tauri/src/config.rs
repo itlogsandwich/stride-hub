@@ -168,6 +168,12 @@ fn read(path: &Path) -> Loaded {
     }
 }
 
+/// The user's optional `style.css` next to config.toml, applied over Stride's own styles.
+/// Missing or unreadable means no custom styles; CSS can only change looks, never break Stride.
+pub fn read_style(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("style.css")).unwrap_or_default()
+}
+
 /// Load the config, writing the commented defaults first if the file doesn't exist.
 /// The bool is true when the file was just created (first run).
 pub fn load_or_create(path: &Path) -> (Loaded, bool) {
@@ -216,6 +222,7 @@ mod tests {
         assert_eq!(l.config.hotkey, "win+space");
         assert_eq!(l.config.start_mode, Mode::Insert);
         assert_eq!(l.config.keys.normal["open"], ["l", "Right", "Enter"]);
+        assert_eq!(l.config.keys.normal["settings"], [","]);
         assert!(l.config.theme.blur);
     }
 
@@ -241,6 +248,16 @@ mod tests {
         assert!(l.errors.is_empty());
         assert_eq!(l.config.keys.normal["down"], ["n"]);
         assert_eq!(l.config.keys.normal["up"], ["k", "Up"]);
+    }
+
+    // 0.1.0 config files have no `settings` key; it comes from the defaults.
+    #[test]
+    fn old_config_without_settings_key_gets_default() {
+        let l = parse("[keys.normal]
+down = [\"j\"]
+");
+        assert!(l.errors.is_empty() && l.warnings.is_empty(), "{:?} {:?}", l.errors, l.warnings);
+        assert_eq!(l.config.keys.normal["settings"], [","]);
     }
 
     #[test]
@@ -301,6 +318,19 @@ mod tests {
         let l = parse("\u{feff}[theme]\nwidth = 600\n");
         assert!(l.errors.is_empty(), "{:?}", l.errors);
         assert_eq!(l.config.theme.width, 600);
+    }
+
+    #[test]
+    fn read_style_missing_or_present() {
+        let dir = std::env::temp_dir().join(format!("stride-style-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_style(&dir), "");
+        std::fs::write(dir.join("style.css"), ".row { padding: 12px }").unwrap();
+        assert_eq!(read_style(&dir), ".row { padding: 12px }");
+        std::fs::write(dir.join("style.css"), [0xff, 0xfe, 0x00]).unwrap(); // not UTF-8
+        assert_eq!(read_style(&dir), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

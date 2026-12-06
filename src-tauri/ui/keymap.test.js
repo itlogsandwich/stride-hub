@@ -11,7 +11,7 @@ const CFG = {
     insert: { up: ['Up'], down: ['Down'], open: ['Enter'], close: ['Escape'] },
     normal: {
       down: ['j', 'Down'], up: ['k', 'Up'], top: ['gg'], bottom: ['G'],
-      open: ['l', 'Right', 'Enter'], insert: ['i'], help: ['?'], close: ['Escape'],
+      open: ['l', 'Right', 'Enter'], insert: ['i'], help: ['?'], close: ['Escape'], settings: [','],
     },
   },
 };
@@ -189,4 +189,12 @@ test('Tab can still be bound to an action', () => {
   const cfg = structuredClone(CFG);
   cfg.keys.insert.down = ['Down', 'Tab'];
   assert.deepEqual(acts(createKeymap(cfg).handle(key('Tab'), 0)), [{ type: 'move', delta: 1 }]);
+});
+
+test('normal comma opens settings', () => {
+  assert.deepEqual(normalKm().handle(key(','), 0), { actions: [{ type: 'settings' }], preventDefault: true });
+});
+
+test('insert comma is typed', () => {
+  assert.deepEqual(createKeymap(CFG).handle(key(','), 0), { actions: [], preventDefault: false });
 });

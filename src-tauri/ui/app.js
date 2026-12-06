@@ -21,7 +21,7 @@ let searching = Promise.resolve(); // Enter waits for this, so it never opens a 
 const LABELS = { Up: '↑', ArrowUp: '↑', Down: '↓', ArrowDown: '↓', Left: '←', ArrowLeft: '←', Right: '→', ArrowRight: '→', Escape: 'esc', Esc: 'esc', Enter: 'enter', ' ': 'space' };
 const label = (k) => LABELS[k] ?? k;
 // Also the order the ? overlay lists them in.
-const ACTION_NAMES = { down: 'down', up: 'up', top: 'first row', bottom: 'last row', open: 'open', insert: 'type', help: 'keys', close: 'close' };
+const ACTION_NAMES = { down: 'down', up: 'up', top: 'first row', bottom: 'last row', open: 'open', insert: 'type', help: 'keys', settings: 'settings', close: 'close' };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -190,6 +190,7 @@ function apply(a) {
     case 'mode': break;
     case 'help': helpOpen = !helpOpen; break;
     case 'close': invoke('hide'); return;
+    case 'settings': invoke('launch', { id: 'stride:settings' }).catch((e) => { error = String(e); render(); }); return;
   }
   render();
 }
@@ -211,6 +212,7 @@ async function opened() {
   const loaded = await invoke('get_config');
   cfg = loaded.config;
   applyTheme(cfg.theme);
+  $('user-css').textContent = loaded.css;
   km = createKeymap(cfg);
   error = loaded.errors[0] ?? loaded.warnings[0] ?? '';
   helpOpen = false;
