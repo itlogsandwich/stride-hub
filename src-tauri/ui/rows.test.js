@@ -35,3 +35,9 @@ test('update line names the ready version', () => {
   assert.equal(updateLine(null), '');
   assert.equal(updateLine(undefined), '');
 });
+
+test('first run says the apps are still being found', () => {
+  assert.equal(emptyText('apps', true), 'Finding your apps…');
+  assert.equal(emptyText('apps', false), 'No apps found');
+  assert.equal(emptyText('windows', true), 'No windows');
+});

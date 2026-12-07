@@ -15,6 +15,7 @@ let cfg = null;
 let km = null;
 let rows = [];
 let route = 'apps'; // which kind of search the last answer was for (from Rust)
+let loading = false; // the first app scan is still running
 let sel = 0;
 let helpOpen = false;
 let error = '';
@@ -96,7 +97,7 @@ function renderRows() {
   const list = $('rows');
   list.replaceChildren();
   if (rows.length === 0) {
-    list.append(el('li', 'empty', emptyText(route)));
+    list.append(el('li', 'empty', emptyText(route, loading)));
     return;
   }
   rows.forEach((r, i) => {
@@ -176,6 +177,7 @@ function refresh() {
     if (seq !== searchSeq) return;
     rows = result.rows;
     route = result.route;
+    loading = result.loading;
     sel = 0;
     render();
   }).catch((e) => {
@@ -268,10 +270,10 @@ window.addEventListener('blur', () => {
   refresh();
 });
 
-// First run: the app scan finishes after the panel opened. Fill an empty list; a visible
-// list is never replaced under the user (spec §6.4).
+// First run: the app scan finishes after the panel opened. Fill an empty list (this also
+// clears "Finding your apps…"); a visible list is never replaced under the user (spec §6.4).
 listen('index_updated', () => {
-  if (cfg && rows.length === 0 && q.value === '') refresh();
+  if (cfg && rows.length === 0) refresh();
 });
 
 listen('shown', opened);

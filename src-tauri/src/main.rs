@@ -74,10 +74,11 @@ fn refresh_index(app: &AppHandle) {
         }
         if let Some(apps) = search::filter_scan(scanned, &exclude, logo.exists().then_some(logo)) {
             *state.index.lock().unwrap() = apps;
-            // The page refreshes only if it shows no rows yet (first run), never under the user.
-            let _ = app.emit("index_updated", ());
         }
+        // Cleared first and emitted after every scan, so a failed first scan turns "Finding
+        // your apps…" into "No apps found". The page refreshes only if it shows no rows.
         state.refreshing.store(false, SeqCst);
+        let _ = app.emit("index_updated", ());
     });
 }
 
@@ -209,6 +210,8 @@ fn window_rows(state: &AppState) -> Vec<Row> {
 struct SearchResult {
     route: &'static str,
     rows: Vec<Row>,
+    /// The first app scan is still running: the page says "Finding your apps…".
+    loading: bool,
 }
 
 // async: listing windows does real work per keystroke; it must never block the panel.
@@ -219,9 +222,11 @@ fn search(query: String, state: State<AppState>) -> SearchResult {
         let loaded = state.loaded.lock().unwrap();
         (loaded.config.behavior.max_results, loaded.config.search.web.clone())
     };
+    let mut loading = false;
     let apps = match &route {
         query::Route::Apps(q) => {
             let index = state.index.lock().unwrap();
+            loading = index.is_empty() && state.refreshing.load(SeqCst);
             let history = state.history.lock().unwrap();
             search::rank(&index, q, &history, now(), max).into_iter().map(Row::from).collect()
         }
@@ -235,7 +240,7 @@ fn search(query: String, state: State<AppState>) -> SearchResult {
         query::Route::Command(_) => state.history.lock().unwrap().commands.clone(),
         _ => Vec::new(),
     };
-    SearchResult { route: route.name(), rows: query::assemble(&route, apps, &web, windows, &commands, max) }
+    SearchResult { route: route.name(), rows: query::assemble(&route, apps, &web, windows, &commands, max), loading }
 }
 
 // async: runs off the main thread, so a slow shell launch never freezes the panel.

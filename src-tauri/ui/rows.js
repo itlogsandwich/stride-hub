@@ -8,10 +8,11 @@ export function countLabel(route, rows) {
   return plural(rows.filter((r) => r.kind !== 'info').length, 'result', 'results');
 }
 
-export function emptyText(route) {
+// `loading`: the first app scan hasn't finished yet.
+export function emptyText(route, loading = false) {
   if (route === 'windows') return 'No windows';
   if (route === 'command') return 'No recent commands';
-  return 'No apps found';
+  return loading ? 'Finding your apps…' : 'No apps found';
 }
 
 // The quiet line shown when an update is ready to install from the tray.
