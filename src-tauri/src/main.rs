@@ -186,13 +186,12 @@ fn window_rows(state: &AppState) -> Vec<Row> {
             let app = w.app_id.as_ref().and_then(|id| index.iter().find(|a| &a.id == id));
             let icon = app.and_then(|a| a.icon.clone()).or_else(|| {
                 let cached = apps::icon_path(&w.exe, &icons);
-                if cached.exists() {
-                    return Some(cached);
-                }
-                if !w.exe.is_empty() {
+                let modified = std::fs::metadata(&cached).and_then(|m| m.modified()).ok();
+                // Missing or a week old: extract in the background; a stale icon still shows now.
+                if !w.exe.is_empty() && modified.is_none_or(|m| apps::icon_is_stale(m, SystemTime::now())) {
                     request_icon(w.exe.clone(), icons.clone()); // shows from the next keystroke
                 }
-                None
+                modified.map(|_| cached)
             });
             Row {
                 id: format!("win:{}:{}", w.hwnd, w.pid),

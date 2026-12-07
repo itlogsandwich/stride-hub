@@ -226,21 +226,44 @@ pub fn icon_for_path(exe: &str, icon_dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Cached icon path for an app, extracting it once. Any failure just means no icon.
+const ICON_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// Icons are re-extracted after a week, so an app's new icon shows up. A future time is fresh.
+pub fn icon_is_stale(modified: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(modified).is_ok_and(|age| age > ICON_MAX_AGE)
+}
+
+/// The cached icon at `path`, (re-)extracted when missing or stale. If extracting fails, a stale
+/// icon is kept and marked fresh, so it's retried in a week instead of on every scan.
+fn cached_icon(path: &Path, extract: impl FnOnce() -> Option<()>) -> Option<PathBuf> {
+    let now = SystemTime::now();
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if modified.is_some_and(|m| !icon_is_stale(m, now)) {
+        return Some(path.to_path_buf());
+    }
+    if extract().is_some() {
+        return Some(path.to_path_buf());
+    }
+    let _ = std::fs::remove_file(path.with_extension("png.tmp"));
+    modified?;
+    // ponytail: if even this fails (read-only file), the icon is retried every scan; accepted.
+    let _ = std::fs::File::options().write(true).open(path).and_then(|f| f.set_modified(now));
+    Some(path.to_path_buf())
+}
+
+/// Cached icon path for an app. Any failure just means no icon (or the old one).
 fn icon(item: &IShellItem, id: &str, icon_dir: &Path) -> Option<PathBuf> {
     let path = icon_path(id, icon_dir);
-    if path.exists() {
-        return Some(path);
-    }
-    let factory = item.cast::<IShellItemImageFactory>().ok()?;
-    let hbm = unsafe { factory.GetImage(SIZE { cx: ICON_PX, cy: ICON_PX }, SIIGBF_RESIZETOFIT) }.ok()?;
-    let pixels = bitmap_rgba(hbm);
-    unsafe {
-        let _ = DeleteObject(HGDIOBJ(hbm.0));
-    }
-    let (w, h, rgba) = pixels?;
-    write_png(&path, w, h, &rgba)?;
-    Some(path)
+    cached_icon(&path, || {
+        let factory = item.cast::<IShellItemImageFactory>().ok()?;
+        let hbm = unsafe { factory.GetImage(SIZE { cx: ICON_PX, cy: ICON_PX }, SIIGBF_RESIZETOFIT) }.ok()?;
+        let pixels = bitmap_rgba(hbm);
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(hbm.0));
+        }
+        let (w, h, rgba) = pixels?;
+        write_png(&path, w, h, &rgba)
+    })
 }
 
 /// Every entry in the Apps folder. Blocking (a few hundred COM calls): run it off the UI thread.
@@ -362,6 +385,41 @@ mod tests {
         assert!(skip_target(r"C:\Users\me\OneDrive\tool.exe", 0x400000));
         assert!(skip_target(r"D:\tools\tool.exe", 0x1000));
         assert!(!skip_target(r"C:\Program Files\Mozilla Firefox\firefox.exe", 0x20));
+    }
+
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+    #[test]
+    fn icon_is_stale_after_a_week() {
+        let now = SystemTime::now();
+        assert!(!icon_is_stale(now - 6 * DAY, now));
+        assert!(icon_is_stale(now - 8 * DAY, now));
+        assert!(!icon_is_stale(now + DAY, now)); // a clock in the future counts as fresh
+    }
+
+    #[test]
+    fn stale_icon_kept_when_refresh_fails() {
+        let dir = std::env::temp_dir().join(format!("stride-icon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let icon = dir.join("a.png");
+        std::fs::write(&icon, b"old icon").unwrap();
+        std::fs::write(dir.join("a.png.tmp"), b"half-written").unwrap();
+        let week_ago = SystemTime::now() - 8 * DAY;
+        std::fs::File::options().write(true).open(&icon).unwrap().set_modified(week_ago).unwrap();
+
+        assert_eq!(cached_icon(&icon, || None), Some(icon.clone()));
+        assert_eq!(std::fs::read(&icon).unwrap(), b"old icon");
+        assert!(!dir.join("a.png.tmp").exists());
+        let modified = std::fs::metadata(&icon).unwrap().modified().unwrap();
+        assert!(!icon_is_stale(modified, SystemTime::now()), "retried in a week, not every scan");
+
+        let mut called = false;
+        assert_eq!(cached_icon(&icon, || { called = true; None }), Some(icon.clone()));
+        assert!(!called, "a fresh icon is never re-extracted");
+
+        std::fs::remove_file(&icon).unwrap();
+        assert_eq!(cached_icon(&icon, || None), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // An app uninstalled after indexing: fails quietly (no dialog) so the panel can say so.
