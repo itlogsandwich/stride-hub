@@ -12,6 +12,10 @@ Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>.
 
 - **Opens instantly on <kbd>Win</kbd>+<kbd>Space</kbd>** (or any hotkey you choose).
 - **Finds every installed app**: regular programs and Microsoft Store apps, the same list as the Start menu, with their icons.
+- **Does quick maths**: type `128*3.5` or `sqrt(2)` and the answer is on top; Enter copies it.
+- **Switches windows**: `w ` lists your open windows, the one you came from first.
+- **Runs commands** like Win+R: `> code .`, `> ms-settings:display`, `> %USERPROFILE%\Downloads`.
+- **Searches the web**: anything that isn't an app is one Enter away from your browser.
 - **Fuzzy search that learns**: apps you open often rise to the top, but a good match always beats a habit.
 - **Vim-style keys**: type to search, then `jk` to switch to normal mode and move with `j`/`k`.
 - **Frosted-glass panel** in a calm dark theme, with quiet hints that stay out of the way.
@@ -36,6 +40,32 @@ stride
 This installs `stride.exe` into `~/.cargo/bin`. Turn on **Start at login** from its tray menu.
 
 Requires **Windows 11 22H2 or later**.
+
+## More than apps
+
+The start of what you type decides what Stride searches:
+
+| Start with | Stride searches | Enter does |
+|---|---|---|
+| anything | your apps; also a calculator answer when you type maths, and a web search as the last row | opens the app (or copies the answer, or searches the web) |
+| `=` | the calculator only | copies the answer |
+| `w` and a space | your open windows, the one you came from first | switches to the window |
+| `>` | a command to run, plus your recent commands | runs it, like Win+R |
+
+**Calculator:**
+- `+ - * / % ^`, parentheses and decimals.
+- The functions `sqrt abs round floor ceil sin cos tan log ln` (trigonometry in radians, `log` is base 10).
+- The constants `pi` and `e`.
+- Results are tidy: `0.1+0.2` is `0.3`, and `sin(pi)` is `0`.
+- App names like `7-Zip` or `2048` never turn into sums.
+
+**Windows:** `w`, Space, then Enter takes you back to the window you were just in, like Alt+Tab. Minimized windows are restored, and windows running as administrator can be switched to as well.
+
+**Commands:**
+- They run the way Win+R runs them: programs, folders, URLs, `ms-settings:` links, and `%VARIABLES%`.
+- Stride never runs anything as administrator; a program that needs it gets Windows' own prompt. While that prompt is up the panel closes, so if you cancel it, nothing seems to happen.
+- For a command whose output you want to read, start it with `cmd /k`, for example `> cmd /k git status`.
+- Stride remembers your last 50 successful commands.
 
 ## Keys
 
@@ -83,6 +113,9 @@ sequence_timeout_ms = 300
 [keys.normal]
 down = ["j", "Down"]            # remap anything
 
+[search]
+web = "https://www.google.com/search?q={}"   # any engine; {} is your search; "" turns it off
+
 [theme]
 width = 580
 blur = true                     # frosted glass
@@ -104,11 +137,12 @@ For anything `config.toml` doesn't cover, such as row height, icon size, spacing
 .icon { width: 36px; height: 36px; }
 ```
 
-The colours and sizes from `config.toml` are CSS variables you can override too: `--radius`, `--opacity`, `--bg`, `--text`, `--muted`, `--selected`, `--insert-accent`, `--normal-accent`, `--font`, `--mono-font` and `--query-size`. Set the panel width in `config.toml`, because the window is sized from it. To see every class Stride uses, read [`src-tauri/ui/style.css`](src-tauri/ui/style.css).
+The colours and sizes from `config.toml` are CSS variables you can override too: `--radius`, `--opacity`, `--bg`, `--text`, `--muted`, `--selected`, `--insert-accent`, `--normal-accent`, `--font`, `--mono-font` and `--query-size`. Set the panel width in `config.toml`, because the window is sized from it. For safety, `style.css` can use images and fonts embedded as `data:` URLs, but not ones loaded from the internet. To see every class Stride uses, read [`src-tauri/ui/style.css`](src-tauri/ui/style.css).
 
 ## Good to know
 
-- **Admin windows:** Windows doesn't let normal apps see keys typed into windows running as administrator, so the hotkey does nothing while one of those has focus.
+- **Admin windows:** Windows doesn't let normal apps see keys typed into windows running as administrator, so the hotkey does nothing while one of those has focus. Once Stride is open, you can still switch *to* an admin window with `w`.
+- **Command history** is kept in `%APPDATA%\stride\history.json`. To edit it, quit Stride first (tray → Quit), since Stride rewrites the file as you use it.
 - **Keyboard layouts:** <kbd>Win</kbd>+<kbd>Space</kbd> normally switches keyboard layouts. Stride takes it over; <kbd>Ctrl</kbd>+<kbd>Shift</kbd> still switches layouts, or choose another hotkey.
 - **Full screen:** while the window you're using is full screen (a game, video or presentation), the hotkey is left alone. A full-screen app on another monitor doesn't block it.
 - **Uninstalling** keeps your settings in `%APPDATA%\stride`; delete that folder for a clean slate.

@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { countLabel, emptyText, glyphFor } from './rows.js';
+
+const r = (kind, name = 'x') => ({ kind, name });
+
+test('count label per route', () => {
+  assert.equal(countLabel('apps', [r('calc'), r('app'), r('app'), r('web')]), '4 results');
+  assert.equal(countLabel('apps', [r('app')]), '1 result');
+  assert.equal(countLabel('calc', [r('info')]), '0 results');
+  assert.equal(countLabel('windows', [r('window'), r('window')]), '2 windows');
+  assert.equal(countLabel('windows', [r('window')]), '1 window');
+  assert.equal(countLabel('command', [r('run'), r('command'), r('command')]), '2 recent commands');
+  assert.equal(countLabel('command', [r('run')]), '0 recent commands');
+});
+
+test('empty text per route', () => {
+  assert.equal(emptyText('apps'), 'No apps found');
+  assert.equal(emptyText('windows'), 'No windows');
+  assert.equal(emptyText('command'), 'No recent commands');
+});
+
+test('glyph per kind; apps and windows use their icon or a letter', () => {
+  assert.equal(glyphFor('calc'), '=');
+  assert.equal(glyphFor('run'), '>_');
+  assert.equal(glyphFor('command'), '>_');
+  assert.equal(glyphFor('info'), '!');
+  assert.equal(glyphFor('web'), 'globe');
+  assert.equal(glyphFor('app'), null);
+  assert.equal(glyphFor('window'), null);
+});

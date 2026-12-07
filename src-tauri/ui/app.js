@@ -1,6 +1,7 @@
 // The launcher page: renders results and turns keymap actions into Rust calls (spec §6, §7).
 import { createKeymap } from './keymap.js';
 import { themeCss } from './theme.js';
+import { countLabel, emptyText, glyphFor } from './rows.js';
 
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -13,6 +14,7 @@ const q = $('q');
 let cfg = null;
 let km = null;
 let rows = [];
+let route = 'apps'; // which kind of search the last answer was for (from Rust)
 let sel = 0;
 let helpOpen = false;
 let error = '';
@@ -42,6 +44,7 @@ function applyTheme(t) {
 }
 
 function rowHint(i) {
+  if (rows[i]?.kind === 'info') return el('span', 'hint'); // nothing to open
   if (km.mode === 'normal' && i === sel) {
     const h = el('span', 'hint');
     h.append(kbd(label(cfg.keys.normal.open?.[0] ?? 'l')), 'open');
@@ -51,7 +54,30 @@ function rowHint(i) {
   return el('span', 'hint', km.mode === 'insert' ? `Alt+${i + 1}` : `${i + 1}`);
 }
 
+// A fixed globe drawing; built with DOM calls, never from row text.
+function globe() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of ['M3 12h18', 'M12 3a14 14 0 0 1 0 18', 'M12 3a14 14 0 0 0 0 18']) {
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  const c = document.createElementNS(ns, 'circle');
+  for (const [k, v] of [['cx', 12], ['cy', 12], ['r', 9]]) c.setAttribute(k, v);
+  svg.append(c);
+  return svg;
+}
+
 function rowIcon(r) {
+  const glyph = glyphFor(r.kind);
+  if (glyph) {
+    const t = el('div', `icon tile ${r.kind}`, glyph === 'globe' ? undefined : glyph);
+    if (glyph === 'globe') t.append(globe());
+    return t;
+  }
   if (r.icon) {
     const img = el('img', 'icon');
     img.alt = '';
@@ -70,7 +96,7 @@ function renderRows() {
   const list = $('rows');
   list.replaceChildren();
   if (rows.length === 0) {
-    list.append(el('li', 'empty', 'No apps found'));
+    list.append(el('li', 'empty', emptyText(route)));
     return;
   }
   rows.forEach((r, i) => {
@@ -113,6 +139,7 @@ function renderHelp() {
   help.append(
     section('INSERT', cfg.keys.insert, [['open row', 'Alt+1–9'], ['normal mode', cfg.keys.normalSequence]]),
     section('NORMAL', cfg.keys.normal, [['open row', '1–9']]),
+    section('PREFIXES', {}, [['calculator', '='], ['windows', 'w␣'], ['run a command', '>']]),
   );
 }
 
@@ -131,7 +158,7 @@ function render() {
   const mode = $('mode');
   mode.className = `mode ${km.mode}`;
   mode.textContent = km.mode.toUpperCase();
-  $('count').textContent = `${rows.length} ${rows.length === 1 ? 'app' : 'apps'}`;
+  $('count').textContent = countLabel(route, rows);
   $('helpkey').textContent = label(cfg.keys.normal.help?.[0] ?? '?');
   requestAnimationFrame(fitWindow);
 }
@@ -147,21 +174,34 @@ function refresh() {
   const seq = ++searchSeq;
   searching = invoke('search', { query: q.value }).then((result) => {
     if (seq !== searchSeq) return;
-    rows = result;
+    rows = result.rows;
+    route = result.route;
     sel = 0;
+    render();
+  }).catch((e) => {
+    if (seq !== searchSeq) return;
+    error = String(e); // never leave Enter waiting on a failed search
     render();
   });
   return searching;
 }
 
+// `i` is a row the user picked by number or click; null means "the selected row", read only
+// after the latest search lands, so a fast Enter never opens a row of an older list.
 async function openRow(i) {
   await searching;
-  const r = rows[i];
-  if (!r) return;
+  const r = rows[i ?? sel];
+  if (!r || r.kind === 'info') return;
   try {
-    await invoke('launch', { id: r.id });
-  } catch {
-    error = `Couldn't open ${r.name}`; // stay open so the user sees why
+    if (r.kind === 'calc') {
+      // The answer is copied here; the keypress is the user gesture the clipboard needs.
+      await navigator.clipboard.writeText(r.id.slice('calc:'.length));
+      await invoke('hide');
+    } else {
+      await invoke('launch', { id: r.id });
+    }
+  } catch (e) {
+    error = r.kind === 'calc' ? "Couldn't copy the answer" : String(e); // stay open so the user sees why
     render();
   }
 }
@@ -178,7 +218,7 @@ function apply(a) {
     case 'move': sel = Math.min(Math.max(sel + a.delta, 0), Math.max(rows.length - 1, 0)); break;
     case 'top': sel = 0; break;
     case 'bottom': sel = Math.max(rows.length - 1, 0); break;
-    case 'open': openRow(sel); return;
+    case 'open': openRow(null); return;
     case 'openIndex': openRow(a.index); return;
     case 'deleteBack': deleteBack(a.count); refresh(); return;
     case 'mode': break;

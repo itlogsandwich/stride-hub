@@ -23,11 +23,32 @@ pub struct Row {
     pub name: String,
     pub detail: String,
     pub icon: Option<String>,
+    /// app | calc | web | window | run | command | info: picks the page's glyph and behaviour.
+    pub kind: &'static str,
 }
 
 impl From<&App> for Row {
     fn from(a: &App) -> Row {
-        Row { id: a.id.clone(), name: a.name.clone(), detail: a.detail.clone(), icon: a.icon.as_ref().map(|p| p.to_string_lossy().into_owned()) }
+        let icon = a.icon.as_ref().map(|p| p.to_string_lossy().into_owned());
+        Row { id: a.id.clone(), name: a.name.clone(), detail: a.detail.clone(), icon, kind: "app" }
+    }
+}
+
+/// Fuzzy matching shared by app ranking and the window switcher.
+pub struct Fuzzy {
+    matcher: Matcher,
+    pattern: Pattern,
+    buf: Vec<char>,
+}
+
+impl Fuzzy {
+    pub fn new(query: &str) -> Fuzzy {
+        let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
+        Fuzzy { matcher: Matcher::new(MatcherConfig::DEFAULT), pattern, buf: Vec::new() }
+    }
+
+    pub fn score(&mut self, haystack: &str) -> Option<u32> {
+        self.pattern.score(Utf32Str::new(haystack, &mut self.buf), &mut self.matcher)
     }
 }
 
@@ -66,9 +87,18 @@ pub struct Entry {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct History {
     pub entries: HashMap<String, Entry>,
+    /// Successful `>` commands as typed, newest first, at most 50 (like Win+R's own list).
+    #[serde(default)]
+    pub commands: Vec<String>,
 }
 
 impl History {
+    pub fn record_command(&mut self, typed: &str) {
+        self.commands.retain(|c| c != typed);
+        self.commands.insert(0, typed.to_string());
+        self.commands.truncate(50);
+    }
+
     pub fn record(&mut self, id: &str, now: u64) {
         let e = self.entries.entry(id.to_string()).or_default();
         e.count = e.count.saturating_add(1);
@@ -129,13 +159,11 @@ pub fn rank<'a>(apps: &'a [App], query: &str, history: &History, now: u64, limit
         all.sort_by(|x, y| y.1.total_cmp(&x.1).then_with(|| by_name(&x.0, &y.0)));
         return all.into_iter().take(limit).map(|(a, _)| a).collect();
     }
-    let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
-    let pattern = Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart);
-    let mut buf = Vec::new();
+    let mut fuzzy = Fuzzy::new(query);
     let mut hits: Vec<(&App, f64)> = apps
         .iter()
         .filter_map(|a| {
-            let score = pattern.score(Utf32Str::new(&a.name, &mut buf), &mut matcher)? as f64;
+            let score = fuzzy.score(&a.name)? as f64;
             let f = history.frecency(&a.id, now);
             Some((a, score * (1.0 + 0.5 * f / (f + 5.0))))
         })
@@ -312,6 +340,27 @@ mod tests {
     fn empty_index_is_empty() {
         assert!(rank(&[], "x", &h0(), NOW, 8).is_empty());
         assert!(rank(&[], "", &h0(), NOW, 8).is_empty());
+    }
+
+    #[test]
+    fn history_commands_newest_first_dedup_cap_50() {
+        let mut h = History::default();
+        h.record_command("a");
+        h.record_command("b");
+        h.record_command("a");
+        assert_eq!(h.commands, ["a", "b"]);
+        for i in 0..60 {
+            h.record_command(&format!("c{i}"));
+        }
+        assert_eq!(h.commands.len(), 50);
+        assert_eq!(h.commands[0], "c59");
+    }
+
+    #[test]
+    fn old_history_file_without_commands_loads() {
+        let h: History = serde_json::from_str(r#"{"entries":{"x":{"count":2,"last":5}}}"#).unwrap();
+        assert!(h.commands.is_empty());
+        assert_eq!(h.entries["x"].count, 2);
     }
 
     #[test]

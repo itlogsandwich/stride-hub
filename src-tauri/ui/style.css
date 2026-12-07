@@ -85,6 +85,10 @@ body.normal #q { caret-color: transparent; }
   font-weight: 600;
   font-size: 14px;
 }
+/* Fixed glyphs for rows without an icon (calculator, web, commands); restylable in style.css. */
+.tile svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.tile.calc, .tile.run, .tile.command, .tile.info { font: 600 13px var(--mono-font), Consolas, monospace; }
+.tile.info { opacity: 0.7; }
 
 .text { flex: 1; min-width: 0; }
 .name, .detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -151,9 +155,9 @@ kbd {
   border: 1px solid color-mix(in srgb, var(--normal-accent) 40%, transparent);
 }
 
-.help { display: flex; gap: 32px; padding: 12px 20px 14px; font-size: 12px; }
+.help { display: flex; flex-wrap: wrap; gap: 12px 32px; padding: 12px 20px 14px; font-size: 12px; }
 .help[hidden] { display: none; }
-.help section { flex: 1; }
+.help section { flex: 1 1 200px; }
 .help h2 {
   font: 600 10px var(--mono-font), Consolas, monospace;
   letter-spacing: 0.08em;

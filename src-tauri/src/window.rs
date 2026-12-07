@@ -55,6 +55,7 @@ fn force_foreground(w: &WebviewWindow) {
 
 pub fn show(app: &AppHandle) {
     let Some(w) = main_window(app) else { return };
+    crate::wins::remember_foreground(); // before Stride takes focus: window mode lists it first
     place(app, &w);
     let _ = w.show();
     let _ = w.set_focus();

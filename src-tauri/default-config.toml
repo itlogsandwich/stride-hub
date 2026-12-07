@@ -10,7 +10,7 @@ hotkey = "win+space"
 start_mode = "insert"
 
 [behavior]
-# How many apps to list at once (1-20).
+# How many rows to list at once (1-20).
 max_results = 8
 # Show the "l open" row hint and the bottom bar.
 show_hints = true
@@ -56,6 +56,10 @@ help = ["?"]
 close = ["Escape"]
 # Open this settings file.
 settings = [","]
+
+[search]
+# Web search used by the last row. {} is replaced by your search. "" turns the row off.
+web = "https://www.google.com/search?q={}"
 
 [theme]
 # Panel width in pixels (300-1600).

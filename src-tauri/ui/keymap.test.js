@@ -198,3 +198,11 @@ test('normal comma opens settings', () => {
 test('insert comma is typed', () => {
   assert.deepEqual(createKeymap(CFG).handle(key(','), 0), { actions: [], preventDefault: false });
 });
+
+// The calculator must not change typing (plan §1.9).
+test('insert mode types calculator characters', () => {
+  const k = createKeymap(CFG);
+  for (const ch of ['+', '-', '*', '/', '%', '^', '(', ')', '.', '0', '5', '9']) {
+    assert.deepEqual(k.handle(key(ch, { shift: '+*%^()'.includes(ch) }), 0), { actions: [], preventDefault: false }, ch);
+  }
+});

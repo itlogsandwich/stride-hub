@@ -2,12 +2,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod apps;
+mod calc;
 mod config;
 mod hotkey;
 mod paths;
+mod query;
 mod search;
 mod tray;
 mod window;
+mod wins;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -22,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::w;
 
 use config::{Loaded, Watcher};
+use query::Id;
 use search::{App, History, Row};
 
 const MIN_BUILD: u32 = 22621; // Windows 11 22H2 (spec §5.6)
@@ -136,31 +140,135 @@ fn get_config(app: AppHandle, state: State<AppState>) -> Panel {
     Panel { loaded: state.loaded.lock().unwrap().clone(), css }
 }
 
-#[tauri::command]
-fn search(query: String, state: State<AppState>) -> Vec<Row> {
-    let limit = state.loaded.lock().unwrap().config.behavior.max_results;
+/// `%VAR%` → its value, like Win+R. Unknown variables stay as typed.
+fn expand_env(text: &str) -> String {
+    use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+    let src = windows::core::HSTRING::from(text);
+    let mut buf = vec![0u16; 32_768];
+    let n = unsafe { ExpandEnvironmentStringsW(&src, Some(&mut buf)) } as usize;
+    if n == 0 || n > buf.len() {
+        return text.to_string();
+    }
+    String::from_utf16_lossy(&buf[..n - 1]) // n counts the terminating NUL
+}
+
+/// Icons for programs seen in window mode, extracted once each on a background thread.
+fn request_icon(exe: String, icons: PathBuf) {
+    // Programs being extracted, or that failed: each is tried once per run of Stride.
+    static TRIED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    {
+        let mut tried = TRIED.lock().unwrap();
+        if tried.contains(&exe) {
+            return;
+        }
+        tried.push(exe.clone());
+    }
+    std::thread::spawn(move || {
+        if apps::icon_for_path(&exe, &icons).is_some() {
+            TRIED.lock().unwrap().retain(|e| *e != exe); // done; the cache file answers from now on
+        }
+    });
+}
+
+/// The open windows as rows: the one the user came from first (plan 0.2 §1.4).
+fn window_rows(state: &AppState) -> Vec<Row> {
+    let icons = paths::cache_dir().join("icons");
+    let listed = wins::list();
     let index = state.index.lock().unwrap();
-    let history = state.history.lock().unwrap();
-    search::rank(&index, &query, &history, now(), limit).into_iter().map(Row::from).collect()
+    listed
+        .into_iter()
+        .map(|w| {
+            // Store apps and apps with an app ID reuse the index's name and icon.
+            let app = w.app_id.as_ref().and_then(|id| index.iter().find(|a| &a.id == id));
+            let icon = app.and_then(|a| a.icon.clone()).or_else(|| {
+                let cached = apps::icon_path(&w.exe, &icons);
+                if cached.exists() {
+                    return Some(cached);
+                }
+                if !w.exe.is_empty() {
+                    request_icon(w.exe.clone(), icons.clone()); // shows from the next keystroke
+                }
+                None
+            });
+            Row {
+                id: format!("win:{}:{}", w.hwnd, w.pid),
+                detail: wins::detail_for(&w.exe, app.map(|a| a.name.as_str())),
+                name: w.title,
+                icon: icon.map(|p| p.to_string_lossy().into_owned()),
+                kind: "window",
+            }
+        })
+        .collect()
+}
+
+/// What the page gets for a query: which route it took (for labels) and the rows.
+#[derive(serde::Serialize)]
+struct SearchResult {
+    route: &'static str,
+    rows: Vec<Row>,
+}
+
+// async: listing windows does real work per keystroke; it must never block the panel.
+#[tauri::command(async)]
+fn search(query: String, state: State<AppState>) -> SearchResult {
+    let route = query::route(&query);
+    let (max, web) = {
+        let loaded = state.loaded.lock().unwrap();
+        (loaded.config.behavior.max_results, loaded.config.search.web.clone())
+    };
+    let apps = match &route {
+        query::Route::Apps(q) => {
+            let index = state.index.lock().unwrap();
+            let history = state.history.lock().unwrap();
+            search::rank(&index, q, &history, now(), max).into_iter().map(Row::from).collect()
+        }
+        _ => Vec::new(),
+    };
+    let windows = match &route {
+        query::Route::Windows(_) => window_rows(&state),
+        _ => Vec::new(),
+    };
+    let commands = match &route {
+        query::Route::Command(_) => state.history.lock().unwrap().commands.clone(),
+        _ => Vec::new(),
+    };
+    SearchResult { route: route.name(), rows: query::assemble(&route, apps, &web, windows, &commands, max) }
 }
 
 // async: runs off the main thread, so a slow shell launch never freezes the panel.
 #[tauri::command(async)]
 fn launch(id: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    if id == search::SETTINGS_ID {
-        // Checked before the index lookup, so `,` works even before the first scan finishes.
-        let config = paths::config_dir().join("config.toml");
-        apps::shell_open(&config.to_string_lossy()).map_err(|_| "Couldn't open config.toml".to_string())?;
-    } else {
-        let name = state.index.lock().unwrap().iter().find(|a| a.id == id).map(|a| a.name.clone());
-        let name = name.ok_or_else(|| "That app is no longer installed".to_string())?;
-        apps::shell_open(&format!("shell:AppsFolder\\{id}")).map_err(|_| format!("Couldn't open {name}"))?;
-    }
-    // Opening settings isn't a launch; counting it would push real apps down the list.
-    if id != search::SETTINGS_ID {
-        let mut history = state.history.lock().unwrap();
-        history.record(&id, now());
-        history.save(&state.history_path);
+    match query::parse_id(&id).ok_or_else(|| "That can't be opened".to_string())? {
+        // Checked before any index lookup, so `,` works even before the first scan finishes.
+        Id::Settings => {
+            let config = paths::config_dir().join("config.toml");
+            apps::shell_open(&config.to_string_lossy()).map_err(|_| "Couldn't open config.toml".to_string())?;
+        }
+        Id::App(id) => {
+            let name = state.index.lock().unwrap().iter().find(|a| a.id == id).map(|a| a.name.clone());
+            let name = name.ok_or_else(|| "That app is no longer installed".to_string())?;
+            apps::shell_open(&format!(r"shell:AppsFolder\{id}")).map_err(|_| format!("Couldn't open {name}"))?;
+            let mut history = state.history.lock().unwrap();
+            history.record(&id, now());
+            history.save(&state.history_path);
+        }
+        // The URL is rebuilt from the config template; the page only supplies the words.
+        Id::Web(q) => {
+            let template = state.loaded.lock().unwrap().config.search.web.clone();
+            if template.is_empty() {
+                return Err("Web search is turned off in config.toml".into());
+            }
+            apps::shell_open(&query::web_url(&template, &q)).map_err(|_| "Couldn't open your browser".to_string())?;
+        }
+        Id::Window { hwnd, pid } => wins::switch_to(hwnd, pid)?,
+        Id::Command(typed) => {
+            // Run with no lock held: a UAC prompt or a slow network path must not freeze search.
+            let exists = |p: &str| std::path::Path::new(p).exists();
+            let record = query::run_recorded(&typed, expand_env, exists, apps::run_command)?;
+            let mut history = state.history.lock().unwrap();
+            history.record_command(&record);
+            history.save(&state.history_path);
+        }
     }
     window::hide(&app);
     Ok(())

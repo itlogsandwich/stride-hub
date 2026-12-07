@@ -1,0 +1,19 @@
+// Labels and glyphs for result rows. Pure, so it runs under `node --test`.
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+export function countLabel(route, rows) {
+  if (route === 'windows') return plural(rows.length, 'window', 'windows');
+  if (route === 'command') return plural(rows.filter((r) => r.kind === 'command').length, 'recent command', 'recent commands');
+  return plural(rows.filter((r) => r.kind !== 'info').length, 'result', 'results');
+}
+
+export function emptyText(route) {
+  if (route === 'windows') return 'No windows';
+  if (route === 'command') return 'No recent commands';
+  return 'No apps found';
+}
+
+// Fixed glyphs by kind; never built from row text. `null`: use the row's icon or a letter.
+const GLYPHS = { calc: '=', run: '>_', command: '>_', info: '!', web: 'globe' };
+export const glyphFor = (kind) => GLYPHS[kind] ?? null;

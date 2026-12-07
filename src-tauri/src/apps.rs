@@ -13,7 +13,7 @@ use windows::Win32::Storage::EnhancedStorage::PKEY_Comment;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
-    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHGetKnownFolderItem, SIGDN,
+    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetKnownFolderItem, SIGDN,
     SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_RESIZETOFIT, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -81,19 +81,61 @@ fn bitmap_rgba(hbm: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
+/// Written to a temporary name and renamed into place, so a half-written PNG is never
+/// mistaken for a cached icon.
 fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Option<()> {
-    let file = std::io::BufWriter::new(std::fs::File::create(path).ok()?);
-    let mut enc = png::Encoder::new(file, w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header().ok()?.write_image_data(rgba).ok()
+    let tmp = path.with_extension("png.tmp");
+    {
+        let file = std::io::BufWriter::new(std::fs::File::create(&tmp).ok()?);
+        let mut enc = png::Encoder::new(file, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header().ok()?.write_image_data(rgba).ok()?;
+    }
+    std::fs::rename(&tmp, path).ok()
+}
+
+/// Start a program the way Win+R does: the program's default action (null verb), no error
+/// dialogs, started in the user's profile folder. Never elevated: no "runas"; a program that
+/// needs admin gets Windows' own UAC prompt.
+pub fn run_command(program: &str, args: &str) -> Result<(), String> {
+    let file = HSTRING::from(program);
+    let params = HSTRING::from(args);
+    let dir = HSTRING::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: if args.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        ShellExecuteExW(&mut info).map_err(|_| format!("Couldn't run {program}"))
+    }
+}
+
+/// Where the cached icon for an id (an app id or an exe path) lives.
+pub fn icon_path(id: &str, icon_dir: &Path) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    id.hash(&mut hasher);
+    icon_dir.join(format!("{:016x}.png", hasher.finish()))
+}
+
+/// The icon of any program file, cached like app icons. Blocking: call off the UI thread.
+pub fn icon_for_path(exe: &str, icon_dir: &Path) -> Option<PathBuf> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(exe), None).ok()?;
+        icon(&item, exe, icon_dir)
+    }
 }
 
 /// Cached icon path for an app, extracting it once. Any failure just means no icon.
 fn icon(item: &IShellItem, id: &str, icon_dir: &Path) -> Option<PathBuf> {
-    let mut hasher = DefaultHasher::new();
-    id.hash(&mut hasher);
-    let path = icon_dir.join(format!("{:016x}.png", hasher.finish()));
+    let path = icon_path(id, icon_dir);
     if path.exists() {
         return Some(path);
     }
@@ -184,6 +226,12 @@ mod tests {
     #[test]
     fn shell_open_unknown_app_fails() {
         assert!(shell_open(r"shell:AppsFolder\Nonexistent.Launcher.Test_0000000000000!App").is_err());
+    }
+
+    // No-UI: a missing program returns an error instead of a Windows "cannot find" dialog.
+    #[test]
+    fn run_command_missing_program_errs() {
+        assert!(run_command("nosuchprogram123xyz", "").is_err());
     }
 
     #[test]

@@ -25,6 +25,14 @@ pub struct Config {
     pub behavior: Behavior,
     pub keys: Keys,
     pub theme: Theme,
+    pub search: Search,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Search {
+    /// Web search URL with `{}` for the query; "" turns the web row off.
+    pub web: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -158,6 +166,13 @@ pub fn parse(text: &str) -> Loaded {
     }) {
         config.theme = v;
     }
+    if let Some(v) = part("search", &defaults, &user, w, e, |s: &Search| {
+        let ok = s.web.is_empty()
+            || ((s.web.starts_with("https://") || s.web.starts_with("http://")) && s.web.contains("{}"));
+        if ok { Ok(()) } else { Err("web must be an http(s):// URL containing {}, or \"\" to turn it off".into()) }
+    }) {
+        config.search = v;
+    }
     Loaded { config, errors, warnings }
 }
 
@@ -225,6 +240,44 @@ mod tests {
         assert_eq!(l.config.keys.normal["open"], ["l", "Right", "Enter"]);
         assert_eq!(l.config.keys.normal["settings"], [","]);
         assert!(l.config.theme.blur);
+    }
+
+    #[test]
+    fn defaults_include_web_template() {
+        assert_eq!(parse(DEFAULT_TOML).config.search.web, "https://www.google.com/search?q={}");
+    }
+
+    #[test]
+    fn web_template_must_be_http_with_placeholder() {
+        for t in ["[search]
+web = \"ftp://x/{}\"", "[search]
+web = \"https://example.com/?q=\"", "[search]
+web = \"notepad {}\""] {
+            let l = parse(t);
+            assert_eq!(l.config.search.web, "https://www.google.com/search?q={}", "{t}");
+            assert!(l.errors[0].contains("search"), "{t}: {:?}", l.errors);
+        }
+        let ok = parse("[search]
+web = \"https://duckduckgo.com/?q={}\"");
+        assert!(ok.errors.is_empty());
+        assert_eq!(ok.config.search.web, "https://duckduckgo.com/?q={}");
+    }
+
+    #[test]
+    fn empty_web_template_turns_row_off() {
+        let l = parse("[search]
+web = \"\"");
+        assert!(l.errors.is_empty(), "{:?}", l.errors);
+        assert_eq!(l.config.search.web, "");
+    }
+
+    #[test]
+    fn old_config_gets_search_section() {
+        let l = parse("[theme]
+width = 600
+");
+        assert!(l.errors.is_empty() && l.warnings.is_empty());
+        assert_eq!(l.config.search.web, "https://www.google.com/search?q={}");
     }
 
     #[test]
