@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Stride",
-  "version": "0.2.0",
   "identifier": "dev.stride.launcher",
   "build": {
     "frontendDist": "ui"
