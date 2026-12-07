@@ -323,20 +323,20 @@ fn main() {
                 .ok()
                 .and_then(|exe| exe.parent().map(update::installed_by_installer))
                 .unwrap_or(false);
-            tray::create(&handle, installed)?;
-            if installed {
-                update::start(handle.clone());
-            }
-            // Start at login is on by default (spec §10) and repaired if a reinstall removed it,
-            // unless the tray toggle turned it off. Dev builds skip it so target\debug never
-            // lands in the login items.
+            // Start at login is on by default (spec §10) and repaired if a reinstall removed the
+            // Run value, unless the tray toggle turned it off. Before the tray, so its checkmark
+            // shows the result. Dev builds skip it so target\debug never lands in the login items.
             let marker = paths::config_dir().join(".autostart-set");
-            let enabled = app.autolaunch().is_enabled().unwrap_or(false);
+            let present = update::login_entry_exists(r"Software\Microsoft\Windows\CurrentVersion\Run", &app.package_info().name);
             if !cfg!(debug_assertions)
-                && update::should_enable_autostart(std::fs::read_to_string(&marker).ok().as_deref(), enabled)
+                && update::should_enable_autostart(std::fs::read_to_string(&marker).ok().as_deref(), present)
                 && app.autolaunch().enable().is_ok()
             {
                 let _ = std::fs::write(&marker, "on");
+            }
+            tray::create(&handle, installed)?;
+            if installed {
+                update::start(handle.clone());
             }
             Ok(())
         })

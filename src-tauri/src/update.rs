@@ -23,6 +23,16 @@ pub fn installed_by_installer(exe_dir: &Path) -> bool {
     exe_dir.join("uninstall.exe").is_file()
 }
 
+/// Whether `HKCU\<subkey>` has the value `name`. Start-at-login repair looks at the Run value
+/// itself: the autostart plugin's `is_enabled()` is also false when the user switched Stride off
+/// in Settings > Startup apps, and repairing then would override them.
+pub fn login_entry_exists(subkey: &str, name: &str) -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_ANY, RegGetValueW};
+    use windows::core::HSTRING;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(subkey), &HSTRING::from(name), RRF_RT_ANY, None, None, None) }
+        .is_ok()
+}
+
 /// Turn start-at-login (back) on unless the user turned it off in the tray. A manual
 /// reinstall with "Uninstall before installing" deletes the Run value; this repairs it.
 pub fn should_enable_autostart(marker: Option<&str>, enabled: bool) -> bool {
@@ -65,6 +75,9 @@ async fn check(app: &AppHandle, by_click: bool) {
     let tray_app = app.clone();
     let result = match app
         .updater_builder()
+        // No timeout by default: a request stalled by sleep or a Wi-Fi change would hold `busy`
+        // (and the tray item) until Stride restarts.
+        .timeout(Duration::from_secs(30))
         // The installer is started and Stride exits right away; don't leave a ghost tray icon.
         .on_before_exit(move || {
             if let Some(t) = tray_app.tray_by_id("main") {
@@ -100,8 +113,9 @@ async fn check(app: &AppHandle, by_click: bool) {
 
 /// Download and run the installer (passive). On success the plugin exits Stride and the
 /// installer relaunches it; on failure the update stays stored so the next click retries.
-async fn install(app: &AppHandle, update: Update) {
+async fn install(app: &AppHandle, mut update: Update) {
     set_text(app, "Downloading update\u{2026}", false);
+    update.timeout = Some(Duration::from_secs(600)); // the check's timeout isn't carried over
     if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
         eprintln!("update failed: {e}");
         set_text(app, "Update failed: try again", true);
@@ -183,6 +197,18 @@ mod tests {
         std::fs::write(dir.join("uninstall.exe"), b"").unwrap();
         assert!(installed_by_installer(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn login_entry_is_the_run_value_itself() {
+        let key = format!(r"Software\StrideTest{}", std::process::id());
+        let reg = |args: &[&str]| std::process::Command::new("reg").args(args).output().unwrap().status.success();
+        let full = format!(r"HKCU\{key}");
+        assert!(!login_entry_exists(&key, "Stride"));
+        assert!(reg(&["add", &full, "/v", "Stride", "/d", "x", "/f"]));
+        assert!(login_entry_exists(&key, "Stride"));
+        assert!(!login_entry_exists(&key, "Other"));
+        assert!(reg(&["delete", &full, "/f"]));
     }
 
     #[test]

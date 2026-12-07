@@ -154,7 +154,7 @@ The colours and sizes from `config.toml` are CSS variables you can override too:
 - **Keyboard layouts:** <kbd>Win</kbd>+<kbd>Space</kbd> normally switches keyboard layouts. Stride takes it over; <kbd>Ctrl</kbd>+<kbd>Shift</kbd> still switches layouts, or choose another hotkey.
 - **Full screen:** while the window you're using is full screen (a game, video or presentation), the hotkey is left alone. A full-screen app on another monitor doesn't block it.
 - **Updates:** the installed Stride checks GitHub once a day. When a new version is out, the tray shows **Update to x.y.z** and the panel shows a quiet line; nothing installs until you click it. Updates are signed, and Stride refuses one that isn't. **Check for updates** in the tray checks right away; `[updates] check = false` stops the daily check.
-- **Upgrading by hand:** when the installer asks, pick **Do not uninstall**. Stride also turns start-at-login back on by itself if a reinstall removed it, unless you turned it off in the tray.
+- **Upgrading by hand:** when the installer asks, pick **Do not uninstall**. Stride also turns start-at-login back on by itself if a reinstall removed it. If you turned it off, in the tray or in Windows' Startup apps, it stays off.
 - **Uninstalling** keeps your settings in `%APPDATA%\stride`; delete that folder for a clean slate.
 
 ## Build from source
