@@ -61,6 +61,11 @@ settings = [","]
 # Web search used by the last row. {} is replaced by your search. "" turns the row off.
 web = "https://www.google.com/search?q={}"
 
+[updates]
+# Check for a new Stride once a day (installed copies only). The tray's
+# "Check for updates" works either way. Updates install only when you click them.
+check = true
+
 [theme]
 # Panel width in pixels (300-1600).
 width = 580

@@ -9,6 +9,7 @@ mod paths;
 mod query;
 mod search;
 mod tray;
+mod update;
 mod window;
 mod wins;
 
@@ -125,6 +126,8 @@ struct Panel {
     #[serde(flatten)]
     loaded: Loaded,
     css: String,
+    #[serde(rename = "updateAvailable")]
+    update_available: Option<String>,
 }
 
 /// Called by the page each time the panel opens: picks up config and style edits (spec §8)
@@ -137,7 +140,7 @@ fn get_config(app: AppHandle, state: State<AppState>) -> Panel {
     }
     refresh_index(&app);
     let css = config::read_style(&paths::config_dir());
-    Panel { loaded: state.loaded.lock().unwrap().clone(), css }
+    Panel { loaded: state.loaded.lock().unwrap().clone(), css, update_available: update::available(&app) }
 }
 
 /// `%VAR%` → its value, like Win+R. Unknown variables stay as typed.
@@ -292,6 +295,7 @@ fn main() {
         // Must be first: a second launch just opens the running launcher.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| window::show(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![get_config, search, launch, hide])
         .setup(|app| {
             let config_path = paths::config_dir().join("config.toml");
@@ -310,13 +314,25 @@ fn main() {
             start_helper(&handle);
             apply_config(&handle, &loaded);
             refresh_index(&handle);
-            tray::create(&handle)?;
-            // Start at login is on by default (spec §10): set once, then the tray toggle owns it.
-            // Dev builds skip it so target\debug never lands in the login items.
+            app.manage(update::Updates::default());
+            let installed = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(update::installed_by_installer))
+                .unwrap_or(false);
+            tray::create(&handle, installed)?;
+            if installed {
+                update::start(handle.clone());
+            }
+            // Start at login is on by default (spec §10) and repaired if a reinstall removed it,
+            // unless the tray toggle turned it off. Dev builds skip it so target\debug never
+            // lands in the login items.
             let marker = paths::config_dir().join(".autostart-set");
-            if !cfg!(debug_assertions) && !marker.exists() {
-                let _ = app.autolaunch().enable();
-                let _ = std::fs::write(&marker, "");
+            let enabled = app.autolaunch().is_enabled().unwrap_or(false);
+            if !cfg!(debug_assertions)
+                && update::should_enable_autostart(std::fs::read_to_string(&marker).ok().as_deref(), enabled)
+                && app.autolaunch().enable().is_ok()
+            {
+                let _ = std::fs::write(&marker, "on");
             }
             Ok(())
         })

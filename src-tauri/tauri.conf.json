@@ -54,6 +54,16 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExMjIyQzhBM0UxQ0ExQTgKUldTb29SdytpaXdpb1UvNUc4K2hFei9wTDE0ci8vTVdZT1lGV0JKMWRNN2psejFWWjdlemFtV2YK",
+      "endpoints": [
+        "https://github.com/itlogsandwich/stride-hub/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
     }
   }
 }

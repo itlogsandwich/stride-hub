@@ -26,6 +26,14 @@ pub struct Config {
     pub keys: Keys,
     pub theme: Theme,
     pub search: Search,
+    pub updates: Updates,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Updates {
+    /// Check GitHub for a newer Stride once a day (installer copies only).
+    pub check: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -173,6 +181,9 @@ pub fn parse(text: &str) -> Loaded {
     }) {
         config.search = v;
     }
+    if let Some(v) = part("updates", &defaults, &user, w, e, |_: &Updates| Ok(())) {
+        config.updates = v;
+    }
     Loaded { config, errors, warnings }
 }
 
@@ -278,6 +289,26 @@ width = 600
 ");
         assert!(l.errors.is_empty() && l.warnings.is_empty());
         assert_eq!(l.config.search.web, "https://www.google.com/search?q={}");
+    }
+
+    #[test]
+    fn config_updates_section_defaults_and_old_files() {
+        assert!(parse(DEFAULT_TOML).config.updates.check);
+        let old = parse("[theme]
+width = 600
+");
+        assert!(old.errors.is_empty() && old.warnings.is_empty());
+        assert!(old.config.updates.check);
+        let off = parse("[updates]
+check = false
+");
+        assert!(off.errors.is_empty(), "{:?}", off.errors);
+        assert!(!off.config.updates.check);
+        let bad = parse("[updates]
+check = \"no\"
+");
+        assert!(bad.config.updates.check);
+        assert!(bad.errors[0].contains("updates"), "{:?}", bad.errors);
     }
 
     #[test]

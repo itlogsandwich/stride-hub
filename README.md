@@ -39,7 +39,7 @@ cargo install stride-hub
 stride
 ```
 
-This installs `stride.exe` into `~/.cargo/bin`. Turn on **Start at login** from its tray menu.
+This installs `stride.exe` into `~/.cargo/bin`. Turn on **Start at login** from its tray menu. A Cargo copy doesn't update itself: run `cargo install stride-hub` again for a new version.
 
 Requires **Windows 11 22H2 or later**.
 
@@ -118,6 +118,9 @@ down = ["j", "Down"]            # remap anything
 [search]
 web = "https://www.google.com/search?q={}"   # any engine; {} is your search; "" turns it off
 
+[updates]
+check = true                    # look for a new Stride once a day
+
 [theme]
 width = 580
 blur = true                     # frosted glass
@@ -147,6 +150,8 @@ The colours and sizes from `config.toml` are CSS variables you can override too:
 - **Command history** is kept in `%APPDATA%\stride\history.json`. To edit it, quit Stride first (tray → Quit), since Stride rewrites the file as you use it.
 - **Keyboard layouts:** <kbd>Win</kbd>+<kbd>Space</kbd> normally switches keyboard layouts. Stride takes it over; <kbd>Ctrl</kbd>+<kbd>Shift</kbd> still switches layouts, or choose another hotkey.
 - **Full screen:** while the window you're using is full screen (a game, video or presentation), the hotkey is left alone. A full-screen app on another monitor doesn't block it.
+- **Updates:** the installed Stride checks GitHub once a day. When a new version is out, the tray shows **Update to x.y.z** and the panel shows a quiet line; nothing installs until you click it. Updates are signed, and Stride refuses one that isn't. **Check for updates** in the tray checks right away; `[updates] check = false` stops the daily check.
+- **Upgrading by hand:** when the installer asks, pick **Do not uninstall**. Stride also turns start-at-login back on by itself if a reinstall removed it, unless you turned it off in the tray.
 - **Uninstalling** keeps your settings in `%APPDATA%\stride`; delete that folder for a clean slate.
 
 ## Build from source
@@ -155,8 +160,10 @@ You need [Rust](https://rustup.rs) (stable, MSVC) and the Tauri CLI:
 
 ```sh
 cargo install tauri-cli --version "^2" --locked
-cargo tauri build            # installer in src-tauri/target/release/bundle/nsis/
+cargo tauri build --no-sign  # installer in src-tauri/target/release/bundle/nsis/
 ```
+
+Plain `cargo tauri build` also signs the update files, which needs Stride's update key (`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`); `--no-sign` skips that. `cargo build`, `cargo test` and `cargo install` never need it.
 
 Run the tests:
 
@@ -174,6 +181,7 @@ The window is plain HTML/CSS/JS in `src-tauri/ui/`. Everything that talks to Win
 | `search.rs` | ranking |
 | `config.rs` | settings |
 | `window.rs`, `tray.rs` | the window and the tray |
+| `update.rs` | update checks and installs |
 
 The hotkey runs in a small helper copy of the program, because Windows stops delivering key events to an app while its own web-view window has focus ([tauri-apps/wry#1761](https://github.com/tauri-apps/wry/issues/1761)).
 

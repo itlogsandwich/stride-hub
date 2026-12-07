@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countLabel, emptyText, glyphFor } from './rows.js';
+import { countLabel, emptyText, glyphFor, updateLine } from './rows.js';
 
 const r = (kind, name = 'x') => ({ kind, name });
 
@@ -28,4 +28,10 @@ test('glyph per kind; apps and windows use their icon or a letter', () => {
   assert.equal(glyphFor('web'), 'globe');
   assert.equal(glyphFor('app'), null);
   assert.equal(glyphFor('window'), null);
+});
+
+test('update line names the ready version', () => {
+  assert.equal(updateLine('0.3.1'), 'Stride 0.3.1 is ready — tray → Update');
+  assert.equal(updateLine(null), '');
+  assert.equal(updateLine(undefined), '');
 });

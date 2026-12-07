@@ -1,7 +1,7 @@
 // The launcher page: renders results and turns keymap actions into Rust calls (spec §6, §7).
 import { createKeymap } from './keymap.js';
 import { themeCss } from './theme.js';
-import { countLabel, emptyText, glyphFor } from './rows.js';
+import { countLabel, emptyText, glyphFor, updateLine } from './rows.js';
 
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -249,6 +249,9 @@ async function opened() {
   $('user-css').textContent = loaded.css;
   km = createKeymap(cfg);
   error = loaded.errors[0] ?? loaded.warnings[0] ?? '';
+  const note = $('update');
+  note.textContent = updateLine(loaded.updateAvailable);
+  note.hidden = !note.textContent;
   helpOpen = false;
   q.value = '';
   q.focus();

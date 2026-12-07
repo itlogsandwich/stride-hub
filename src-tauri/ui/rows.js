@@ -14,6 +14,9 @@ export function emptyText(route) {
   return 'No apps found';
 }
 
+// The quiet line shown when an update is ready to install from the tray.
+export const updateLine = (version) => (version ? `Stride ${version} is ready — tray → Update` : '');
+
 // Fixed glyphs by kind; never built from row text. `null`: use the row's icon or a letter.
 const GLYPHS = { calc: '=', run: '>_', command: '>_', info: '!', web: 'globe' };
 export const glyphFor = (kind) => GLYPHS[kind] ?? null;
