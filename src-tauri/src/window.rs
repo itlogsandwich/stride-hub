@@ -19,6 +19,13 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
 }
 
 /// Center horizontally on the monitor under the mouse, top edge a quarter of the way down.
+/// Left edge that centers the panel on a monitor. Windows rescales the panel when it lands on a
+/// monitor with different scaling, so center the width it will have there, not its width now.
+fn centered_left(mon_x: i32, mon_width: u32, width: u32, window_scale: f64, monitor_scale: f64) -> i32 {
+    let width = (width as f64 / window_scale * monitor_scale).round() as i32;
+    mon_x + (mon_width as i32 - width) / 2
+}
+
 fn place(app: &AppHandle, w: &WebviewWindow) {
     let monitor = app
         .cursor_position()
@@ -27,7 +34,7 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
         .or_else(|| w.primary_monitor().ok().flatten());
     let (Some(m), Ok(size)) = (monitor, w.outer_size()) else { return };
     let (mp, ms) = (m.position(), m.size());
-    let x = mp.x + (ms.width as i32 - size.width as i32) / 2;
+    let x = centered_left(mp.x, ms.width, size.width, w.scale_factor().unwrap_or(1.0), m.scale_factor());
     let y = mp.y + ms.height as i32 / 4;
     let _ = w.set_position(PhysicalPosition::new(x, y));
 }
@@ -111,5 +118,26 @@ pub fn apply_effects(app: &AppHandle, blur: bool) {
                 size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn centered_at_100_percent() {
+        assert_eq!(centered_left(0, 1920, 580, 1.0, 1.0), 670);
+    }
+
+    #[test]
+    fn centered_on_a_150_percent_monitor() {
+        // 580 px at 100% becomes 870 px once Windows rescales it on the 150% monitor.
+        assert_eq!(centered_left(1920, 2560, 580, 1.0, 1.5), 1920 + (2560 - 870) / 2);
+    }
+
+    #[test]
+    fn centered_on_a_monitor_left_of_the_main_one() {
+        assert_eq!(centered_left(-1920, 1920, 870, 1.5, 1.0), -1920 + (1920 - 580) / 2);
     }
 }
