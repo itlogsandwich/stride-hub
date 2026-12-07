@@ -1,15 +1,20 @@
 //! Installed apps from the shell's Apps folder: the list the Start menu's "All apps" shows,
 //! desktop programs and Store apps together (spec §5.5).
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits,
     GetObjectW, HBITMAP, HGDIOBJ,
 };
-use windows::Win32::Storage::EnhancedStorage::PKEY_Comment;
+use windows::Win32::Storage::EnhancedStorage::{PKEY_Comment, PKEY_Link_TargetParsingPath};
+use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
@@ -33,14 +38,102 @@ fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
     unsafe { item.GetDisplayName(kind) }.ok().map(take_string).filter(|s| !s.is_empty())
 }
 
-/// Detail line: the shortcut's comment, else "Store app" for packaged apps, else nothing.
-fn detail(item: &IShellItem, id: &str) -> String {
-    let comment = item.cast::<IShellItem2>().ok().and_then(|i2| unsafe { i2.GetString(&PKEY_Comment) }.ok()).map(take_string);
-    match comment {
-        Some(c) if !c.trim().is_empty() => c.trim().to_string(),
-        _ if id.contains('!') => "Store app".into(), // packaged app ids are "Family!App"
-        _ => String::new(),
+/// Letters and digits only, lowercased: "Git-Bash" and "git bash" compare equal.
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Detail line, first that applies: the shortcut's comment, the program's description, its
+/// company (each skipped when it just repeats the name); "Store app" for packaged apps; nothing.
+fn choose_detail(name: &str, comment: &str, description: &str, company: &str, is_store: bool) -> String {
+    let name = squash(name);
+    [comment, description, company]
+        .into_iter()
+        .map(str::trim)
+        .find(|t| !t.is_empty() && squash(t) != name)
+        .map(String::from)
+        .unwrap_or_else(|| if is_store { "Store app".into() } else { String::new() })
+}
+
+const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000; // cloud placeholder: reading it downloads it
+const DRIVE_FIXED: u32 = 3;
+
+/// Targets never read: network paths, offline or cloud-only files, and Squirrel's `Update.exe`
+/// (Discord, Slack…), whose description is the updater's, not the app's.
+fn skip_target(path: &str, attrs: u32) -> bool {
+    path.starts_with(r"\\")
+        || Path::new(path).file_name().is_some_and(|n| n.eq_ignore_ascii_case("update.exe"))
+        || attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
+}
+
+/// FileDescription and CompanyName from a program's version info. None: no readable version info.
+fn version_strings(path: &Path) -> Option<(String, String)> {
+    let file = HSTRING::from(path.as_os_str());
+    let size = unsafe { GetFileVersionInfoSizeW(&file, None) };
+    if size == 0 || size > 1 << 20 {
+        return None;
     }
+    let mut buf = vec![0u8; size as usize];
+    unsafe { GetFileVersionInfoW(&file, None, size, buf.as_mut_ptr().cast()) }.ok()?;
+    let query = |sub: &str| -> Option<&[u8]> {
+        let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
+        let ok = unsafe { VerQueryValueW(buf.as_ptr().cast(), &HSTRING::from(sub), &mut ptr, &mut len) }.as_bool();
+        // ponytail: `len` is in bytes for Translation and in characters for strings; callers scale.
+        (ok && !ptr.is_null() && len > 0).then(|| unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) })
+    };
+    let text = |code: &str, key: &str| -> String {
+        let Some(bytes) = query(&format!(r"\StringFileInfo\{code}\{key}")) else { return String::new() };
+        // `len` counted UTF-16 units; re-read that many units from the same pointer.
+        let units = unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u16, bytes.len()) };
+        String::from_utf16_lossy(units).split('\0').next().unwrap_or("").trim().to_string()
+    };
+    let mut codes: Vec<String> = query(r"\VarFileInfo\Translation")
+        .map(|t| t.chunks_exact(4).map(|c| format!("{:04x}{:04x}", u16::from_le_bytes([c[0], c[1]]), u16::from_le_bytes([c[2], c[3]]))).collect())
+        .unwrap_or_default();
+    codes.extend(["040904b0".into(), "040904e4".into()]);
+    for code in codes {
+        let (desc, company) = (text(&code, "FileDescription"), text(&code, "CompanyName"));
+        if !desc.is_empty() || !company.is_empty() {
+            return Some((desc, company));
+        }
+    }
+    Some((String::new(), String::new()))
+}
+
+/// Version strings read this session, by (path, modified time): each program is read once.
+static VERSION_CACHE: LazyLock<Mutex<HashMap<(PathBuf, Option<SystemTime>), (String, String)>>> =
+    LazyLock::new(Default::default);
+
+/// Description and company of a shortcut's target, guarded so a scan never touches a slow,
+/// remote or cloud-only file.
+fn target_strings(target: &str) -> (String, String) {
+    let fixed = target.get(1..3) == Some(r":\")
+        && unsafe { GetDriveTypeW(&HSTRING::from(&target[..3])) } == DRIVE_FIXED;
+    if target.is_empty() || skip_target(target, 0) || !fixed {
+        return Default::default();
+    }
+    let Ok(meta) = std::fs::metadata(target) else { return Default::default() };
+    if skip_target(target, meta.file_attributes()) {
+        return Default::default();
+    }
+    let key = (PathBuf::from(target), meta.modified().ok());
+    if let Some(hit) = VERSION_CACHE.lock().unwrap().get(&key) {
+        return hit.clone();
+    }
+    let strings = version_strings(&key.0).unwrap_or_default();
+    VERSION_CACHE.lock().unwrap().insert(key, strings.clone());
+    strings
+}
+
+fn detail(item: &IShellItem, id: &str, name: &str) -> String {
+    let i2 = item.cast::<IShellItem2>().ok();
+    let get = |key| i2.as_ref().and_then(|i| unsafe { i.GetString(key) }.ok()).map(take_string).unwrap_or_default();
+    let comment = get(&PKEY_Comment);
+    let is_store = id.contains('!'); // packaged app ids are "Family!App"
+    let (desc, company) =
+        if comment.trim().is_empty() && !is_store { target_strings(&get(&PKEY_Link_TargetParsingPath)) } else { Default::default() };
+    choose_detail(name, &comment, &desc, &company, is_store)
 }
 
 /// HBITMAP from the shell → RGBA pixels (top-down).
@@ -174,7 +267,7 @@ pub fn enumerate(icon_dir: &Path) -> Vec<App> {
             else {
                 continue;
             };
-            let detail = detail(&item, &id);
+            let detail = detail(&item, &id, &name);
             let icon = icon(&item, &id, icon_dir);
             apps.push(App { id, name, detail, icon });
         }
@@ -218,8 +311,57 @@ mod tests {
         let with_icons = apps.iter().filter(|a| a.icon.as_ref().is_some_and(|p| p.exists())).count();
         assert!(with_icons > apps.len() / 2, "{with_icons}/{} icons", apps.len());
         assert!(apps.iter().any(|a| a.detail == "Store app"));
+        let t = std::time::Instant::now();
         let again = enumerate(&dir); // second pass reuses cached icons
+        let with_detail = again.iter().filter(|a| !a.detail.is_empty() && a.detail != "Store app").count();
+        eprintln!("{} apps, {with_detail} desktop detail lines, warm scan {:?}", again.len(), t.elapsed());
         assert_eq!(again.len(), apps.len());
+        for a in again.iter().filter(|a| !a.detail.is_empty() && squash(&a.detail) == squash(&a.name)) {
+            eprintln!("  REPEAT {} — {}", a.name, a.detail);
+        }
+        assert!(again.iter().all(|a| a.detail.is_empty() || squash(&a.detail) != squash(&a.name)));
+        for a in again.iter().filter(|a| ["firefox", "code", "vivaldi", "discord"].iter().any(|n| a.name.to_lowercase().contains(n))) {
+            eprintln!("  {} — {}", a.name, a.detail);
+        }
+    }
+
+    #[test]
+    fn choose_detail_order() {
+        assert_eq!(choose_detail("Firefox", "Browse the web", "Firefox", "Mozilla", false), "Browse the web");
+        assert_eq!(choose_detail("Code", "", "Visual Studio Code", "Microsoft", false), "Visual Studio Code");
+        assert_eq!(choose_detail("Vivaldi", " ", "", "Vivaldi Technologies AS", false), "Vivaldi Technologies AS");
+        assert_eq!(choose_detail("Calculator", "", "", "", true), "Store app");
+        assert_eq!(choose_detail("Tool", "", "", "", false), "");
+    }
+
+    #[test]
+    fn choose_detail_skips_text_that_repeats_the_name() {
+        assert_eq!(choose_detail("Firefox", "", "firefox", "Mozilla Corporation", false), "Mozilla Corporation");
+        assert_eq!(choose_detail("Notepad++", "", "Notepad++ : a free (GNU) source code editor", "", false),
+            "Notepad++ : a free (GNU) source code editor");
+        assert_eq!(choose_detail("Git Bash", "", "Git-Bash", "", false), "");
+        assert_eq!(choose_detail("Postman", "Postman", "", "Postman Inc.", false), "Postman Inc.");
+        assert_eq!(choose_detail("Proton VPN", "", "", "ProtonVPN", false), "");
+    }
+
+    #[test]
+    fn version_strings_missing_or_broken_file_are_none() {
+        assert!(version_strings(Path::new(r"C:\definitely\not\here.exe")).is_none());
+        let junk = std::env::temp_dir().join(format!("stride-junk-{}.exe", std::process::id()));
+        std::fs::write(&junk, b"MZ not really a program").unwrap();
+        assert!(version_strings(&junk).is_none());
+        std::fs::remove_file(&junk).unwrap();
+        let (desc, _) = version_strings(Path::new(r"C:\Windows\System32\notepad.exe")).expect("notepad has version info");
+        assert!(!desc.is_empty());
+    }
+
+    #[test]
+    fn skips_remote_offline_and_squirrel_targets() {
+        assert!(skip_target(r"C:\Users\me\AppData\Local\Discord\Update.exe", 0));
+        assert!(skip_target(r"\\server\share\tool.exe", 0));
+        assert!(skip_target(r"C:\Users\me\OneDrive\tool.exe", 0x400000));
+        assert!(skip_target(r"D:\tools\tool.exe", 0x1000));
+        assert!(!skip_target(r"C:\Program Files\Mozilla Firefox\firefox.exe", 0x20));
     }
 
     // An app uninstalled after indexing: fails quietly (no dialog) so the panel can say so.
