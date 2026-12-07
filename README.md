@@ -13,7 +13,7 @@ Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>.
 ## Features
 
 - **Opens instantly on <kbd>Win</kbd>+<kbd>Space</kbd>** (or any hotkey you choose).
-- **Finds every installed app**: regular programs and Microsoft Store apps, the same list as the Start menu, with their icons.
+- **Finds every installed app**: regular programs and Microsoft Store apps, the same list as the Start menu, with their icons and who makes them.
 - **Does quick maths**: type `128*3.5` or `sqrt(2)` and the answer is on top; Enter copies it.
 - **Switches windows**: `w ` lists your open windows, the one you came from first.
 - **Runs commands** like Win+R: `> code .`, `> ms-settings:display`, `> %USERPROFILE%\Downloads`.
@@ -23,12 +23,15 @@ Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>.
 - **Frosted-glass panel** in a calm dark theme, with quiet hints that stay out of the way.
 - **One settings file** for the hotkey, every key, colours, fonts and sizes. A typo never breaks it.
 - **Stays out of your way**: skips full-screen games and videos, lives in the tray, starts at login.
+- **Keeps itself current**: signed updates, installed only when you click.
 
 ## Install
 
 1. Download `Stride_x.y.z_x64-setup.exe` from the [releases page](https://github.com/itlogsandwich/stride-hub/releases).
 2. Run it. It installs for your user only and needs no admin rights.
 3. Press <kbd>Win</kbd>+<kbd>Space</kbd>.
+
+From 0.3.0 on, Stride updates itself from the tray. Coming from 0.2.0 or older, install 0.3.0 once by hand and pick **Do not uninstall** when asked.
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn about a downloaded copy. Click **More info**, then **Run anyway**.
 
