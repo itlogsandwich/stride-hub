@@ -2,6 +2,8 @@
 
 # Stride
 
+[![CI](https://github.com/itlogsandwich/stride-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/itlogsandwich/stride-hub/actions/workflows/ci.yml)
+
 **Tired of Windows, but can't switch to Linux or macOS?** Stride is a cozy, keyboard-first app launcher for Windows, inspired by [Walker](https://github.com/abenz1267/walker).
 
 Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>. Stride sits next to Windows instead of replacing anything: the Start menu, Windows Search and every other <kbd>Win</kbd> shortcut keep working as usual.
