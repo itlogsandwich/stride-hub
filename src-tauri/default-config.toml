@@ -73,6 +73,15 @@ gh = "https://github.com/search?q={}"
 wiki = "https://en.wikipedia.org/w/index.php?search={}"
 maps = "https://www.google.com/maps/search/{}"
 
+[files]
+# Type / and a name to search your files. Your Desktop, Documents, Downloads, Pictures,
+# Music and Videos are always searched; add more folders or whole drives here, e.g.
+# folders = ['D:\Projects', 'E:\'] (single quotes, so backslashes need no doubling).
+# Network folders aren't searched.
+folders = []
+# Folder names never searched, anywhere.
+skip = ["node_modules", ".git", "target", "$Recycle.Bin", "System Volume Information", "AppData"]
+
 [run]
 # The terminal Ctrl+Enter runs a > command in: "cmd", "powershell" or "pwsh".
 # It opens in your default terminal app (Windows Terminal on Windows 11).

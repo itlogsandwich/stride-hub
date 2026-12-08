@@ -28,6 +28,16 @@ pub struct Config {
     pub search: Search,
     pub updates: Updates,
     pub run: Run,
+    pub files: Files,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Files {
+    /// Searched with "/", on top of Desktop, Documents, Downloads, Pictures, Music and Videos.
+    pub folders: Vec<String>,
+    /// Folder names never searched, anywhere.
+    pub skip: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -227,6 +237,9 @@ pub fn parse(text: &str) -> Loaded {
     let (w, e) = (&mut warnings, &mut errors);
     if let Some(v) = part("updates", &defaults, &user, w, e, |_: &Updates| Ok(())) {
         config.updates = v;
+    }
+    if let Some(v) = part("files", &defaults, &user, w, e, |_: &Files| Ok(())) {
+        config.files = v;
     }
     if let Some(v) = part("run", &defaults, &user, w, e, |r: &Run| {
         if ["cmd", "powershell", "pwsh"].contains(&r.shell.as_str()) { Ok(()) } else { Err("shell must be cmd, powershell or pwsh".into()) }

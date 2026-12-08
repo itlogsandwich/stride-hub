@@ -4,6 +4,7 @@
 mod apps;
 mod calc;
 mod config;
+mod files;
 mod hotkey;
 mod paths;
 mod query;
