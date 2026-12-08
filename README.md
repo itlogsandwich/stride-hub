@@ -14,10 +14,11 @@ Press <kbd>Win</kbd>+<kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>.
 
 - **Opens instantly on <kbd>Win</kbd>+<kbd>Space</kbd>** (or any hotkey you choose).
 - **Finds every installed app**: regular programs and Microsoft Store apps, the same list as the Start menu, with their icons and who makes them.
-- **Does quick maths**: type `128*3.5` or `sqrt(2)` and the answer is on top; Enter copies it.
+- **Does quick maths and conversions**: type `128*3.5`, `sqrt(2)` or `10 km in mi` and the answer is on top; Enter copies it.
+- **Finds your files**: `/budget` searches your folders by name, without the Windows Search index; light, and gone from memory when you're not using it.
 - **Switches windows**: `w ` lists your open windows, the one you came from first.
-- **Runs commands** like Win+R: `> code .`, `> ms-settings:display`, `> %USERPROFILE%\Downloads`.
-- **Searches the web**: anything that isn't an app is one Enter away from your browser.
+- **Runs commands** like Win+R: `> code .`, `> ms-settings:display`; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs one in a terminal that stays open.
+- **Searches the web**: anything that isn't an app is one Enter away from your browser, and `yt cats` searches one site.
 - **Fuzzy search that learns**: apps you open often rise to the top, but a good match always beats a habit.
 - **Vim-style keys**: type to search, then `jk` to switch to normal mode and move with `j`/`k`.
 - **Frosted-glass panel** in a calm dark theme, with quiet hints that stay out of the way.
