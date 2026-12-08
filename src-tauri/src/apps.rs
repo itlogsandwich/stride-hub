@@ -19,7 +19,7 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTa
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
     KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetKnownFolderItem, SIGDN,
-    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_RESIZETOFIT, ShellExecuteExW,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
@@ -61,7 +61,7 @@ const DRIVE_FIXED: u32 = 3;
 
 /// Targets never read: network paths, offline or cloud-only files, and Squirrel's `Update.exe`
 /// (Discord, Slack…), whose description is the updater's, not the app's.
-fn skip_target(path: &str, attrs: u32) -> bool {
+pub fn skip_target(path: &str, attrs: u32) -> bool {
     path.starts_with(r"\\")
         || Path::new(path).file_name().is_some_and(|n| n.eq_ignore_ascii_case("update.exe"))
         || attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
@@ -230,11 +230,55 @@ pub fn icon_path(id: &str, icon_dir: &Path) -> PathBuf {
 }
 
 /// The icon of any program file, cached like app icons. Blocking: call off the UI thread.
-pub fn icon_for_path(exe: &str, icon_dir: &Path) -> Option<PathBuf> {
+/// `icon_only`: never a thumbnail of the contents (file search: a `.lnk` or `.ico` must not
+/// pull in its target or picture, nor download a cloud file).
+pub fn icon_for_path(exe: &str, icon_dir: &Path, icon_only: bool) -> Option<PathBuf> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(exe), None).ok()?;
-        icon(&item, exe, icon_dir)
+        icon(&item, exe, icon_dir, if icon_only { SIIGBF_ICONONLY } else { SIIGBF_RESIZETOFIT })
+    }
+}
+
+/// The icon Windows shows for a kind of file (`pdf`) or, with `<folder>`, for folders. Asked by
+/// name only (SHGFI_USEFILEATTRIBUTES), so no real file is ever touched. Blocking.
+pub fn extension_icon(ext: &str, icon_dir: &Path) -> Option<PathBuf> {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+    let path = icon_path(&format!("ext:{ext}"), icon_dir);
+    cached_icon(&path, || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let (name, attrs) = if ext == "<folder>" { ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY) } else { (format!("x.{ext}"), FILE_ATTRIBUTE_NORMAL) };
+        let mut info = SHFILEINFOW::default();
+        let flags = SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | SHGFI_LARGEICON;
+        if SHGetFileInfoW(&HSTRING::from(name), attrs, Some(&mut info), size_of::<SHFILEINFOW>() as u32, flags) == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let mut parts = ICONINFO::default();
+        let got = GetIconInfo(info.hIcon, &mut parts).is_ok();
+        let _ = DestroyIcon(info.hIcon);
+        if !got {
+            return None;
+        }
+        let pixels = bitmap_rgba(parts.hbmColor);
+        let _ = DeleteObject(HGDIOBJ(parts.hbmColor.0));
+        let _ = DeleteObject(HGDIOBJ(parts.hbmMask.0));
+        let (w, h, rgba) = pixels?;
+        write_png(&path, w, h, &rgba)
+    })
+}
+
+/// Open the folder a file is in, with the file selected (Explorer's "open file location").
+pub fn reveal(target: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut pidl = std::ptr::null_mut();
+        SHParseDisplayName(&HSTRING::from(target), None, &mut pidl, 0, None).map_err(|_| format!("Couldn't find {target}"))?;
+        let shown = SHOpenFolderAndSelectItems(pidl, None, 0);
+        CoTaskMemFree(Some(pidl as *const _));
+        shown.map_err(|_| "Couldn't open its folder".to_string())
     }
 }
 
@@ -264,11 +308,11 @@ fn cached_icon(path: &Path, extract: impl FnOnce() -> Option<()>) -> Option<Path
 }
 
 /// Cached icon path for an app. Any failure just means no icon (or the old one).
-fn icon(item: &IShellItem, id: &str, icon_dir: &Path) -> Option<PathBuf> {
+fn icon(item: &IShellItem, id: &str, icon_dir: &Path, flags: SIIGBF) -> Option<PathBuf> {
     let path = icon_path(id, icon_dir);
     cached_icon(&path, || {
         let factory = item.cast::<IShellItemImageFactory>().ok()?;
-        let hbm = unsafe { factory.GetImage(SIZE { cx: ICON_PX, cy: ICON_PX }, SIIGBF_RESIZETOFIT) }.ok()?;
+        let hbm = unsafe { factory.GetImage(SIZE { cx: ICON_PX, cy: ICON_PX }, flags) }.ok()?;
         let pixels = bitmap_rgba(hbm);
         unsafe {
             let _ = DeleteObject(HGDIOBJ(hbm.0));
@@ -303,7 +347,7 @@ pub fn enumerate(icon_dir: &Path) -> Vec<App> {
                 continue;
             };
             let detail = detail(&item, &id, &name);
-            let icon = icon(&item, &id, icon_dir);
+            let icon = icon(&item, &id, icon_dir, SIIGBF_RESIZETOFIT);
             apps.push(App { id, name, detail, icon });
         }
     }

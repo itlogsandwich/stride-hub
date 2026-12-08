@@ -15,8 +15,9 @@ mod update;
 mod window;
 mod wins;
 
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -28,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::w;
 
 use config::{Loaded, Watcher};
+use files::{FileHit, FileSearch};
 use query::Id;
 use search::{App, History, Row};
 
@@ -143,7 +145,10 @@ fn get_config(app: AppHandle, state: State<AppState>) -> Panel {
     }
     refresh_index(&app);
     let css = config::read_style(&paths::config_dir());
-    Panel { loaded: state.loaded.lock().unwrap().clone(), css, update_available: update::available(&app) }
+    let mut loaded = state.loaded.lock().unwrap().clone();
+    // Folders file search will skip (network, relative): said once per open, like config errors.
+    loaded.warnings.extend(files::known_roots(&loaded.config.files.folders).1);
+    Panel { loaded, css, update_available: update::available(&app) }
 }
 
 /// `%VAR%` → its value, like Win+R. Unknown variables stay as typed.
@@ -159,7 +164,9 @@ fn expand_env(text: &str) -> String {
 }
 
 /// Icons for programs seen in window mode, extracted once each on a background thread.
-fn request_icon(exe: String, icons: PathBuf) {
+/// `exe`: a program's path, or `ext:pdf` / `ext:<folder>` for a kind of file (file search).
+/// `icon_only`: no content thumbnails (file search).
+fn request_icon(exe: String, icons: PathBuf, icon_only: bool) {
     // Programs being extracted, or that failed: each is tried once per run of Stride.
     static TRIED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     if !remember_tried(&mut TRIED.lock().unwrap(), &exe) {
@@ -168,7 +175,11 @@ fn request_icon(exe: String, icons: PathBuf) {
     std::thread::spawn(move || {
         // Done only if the cache file is fresh now: a failed refresh keeps the exe here, so it
         // isn't retried on every keystroke.
-        let fresh = apps::icon_for_path(&exe, &icons)
+        let made = match exe.strip_prefix("ext:") {
+            Some(ext) => apps::extension_icon(ext, &icons),
+            None => apps::icon_for_path(&exe, &icons, icon_only),
+        };
+        let fresh = made
             .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
             .is_some_and(|m| !apps::icon_is_stale(m, SystemTime::now()));
         if fresh {
@@ -205,7 +216,7 @@ fn window_rows(state: &AppState) -> Vec<Row> {
                 let modified = std::fs::metadata(&cached).and_then(|m| m.modified()).ok();
                 // Missing or a week old: extract in the background; a stale icon still shows now.
                 if !w.exe.is_empty() && modified.is_none_or(|m| apps::icon_is_stale(m, SystemTime::now())) {
-                    request_icon(w.exe.clone(), icons.clone()); // shows from the next keystroke
+                    request_icon(w.exe.clone(), icons.clone(), false); // shows from the next keystroke
                 }
                 modified.map(|_| cached)
             });
@@ -225,21 +236,75 @@ fn window_rows(state: &AppState) -> Vec<Row> {
 struct SearchResult {
     route: &'static str,
     rows: Vec<Row>,
-    /// The first app scan is still running: the page says "Finding your apps…".
+    /// The first app scan is still running: the page says "Finding your apps…" (or, for
+    /// files, "Searching your files…").
     loading: bool,
+    /// File search hit its 100,000-name cap: the count says the list is partial.
+    capped: bool,
+}
+
+/// The icon for a file row: a program's, shortcut's or icon file's own icon, else the icon for
+/// its kind of file. Only an icon already cached is returned; anything missing or a week old
+/// is extracted in the background, so a keystroke never waits (plan 0.4 A9).
+fn file_icon(hit: &FileHit, icons: &Path) -> Option<String> {
+    let ext = Path::new(&hit.name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // Own icons only for local, downloaded files: reading a cloud-only file would download it.
+    let own = !hit.dir
+        && ["exe", "lnk", "ico", "url"].contains(&ext.as_str())
+        && std::fs::metadata(&hit.path).is_ok_and(|m| !apps::skip_target(&hit.path, m.file_attributes()));
+    let key = if own { hit.path.clone() } else if hit.dir { "ext:<folder>".into() } else { format!("ext:{ext}") };
+    let cached = apps::icon_path(&key, icons);
+    let modified = std::fs::metadata(&cached).and_then(|m| m.modified()).ok();
+    if modified.is_none_or(|m| apps::icon_is_stale(m, SystemTime::now())) {
+        request_icon(key, icons.to_path_buf(), true);
+    }
+    modified.map(|_| cached.to_string_lossy().into_owned())
+}
+
+/// Rows for a `/` search, plus (capped, loading). A lone `/` never touches file search, so it
+/// builds nothing and starts no thread (plan 0.4 A10).
+fn file_rows(fs: &Arc<FileSearch>, q: &str, cfg: &config::Files, max: usize, on_built: impl FnOnce() + Send + 'static) -> (Vec<Row>, bool, bool) {
+    if q.is_empty() {
+        return (Vec::new(), false, false);
+    }
+    let (roots, _) = files::known_roots(&cfg.folders);
+    let answer = fs.query(q, &roots, &cfg.skip, max, on_built);
+    let icons = paths::cache_dir().join("icons");
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let rows = answer
+        .hits
+        .iter()
+        .map(|h| Row {
+            id: format!("file:{}", h.path),
+            name: h.name.clone(),
+            detail: files::parent_label(&h.path, &profile),
+            icon: file_icon(h, &icons),
+            kind: "file",
+        })
+        .collect();
+    (rows, answer.capped, answer.loading)
 }
 
 // async: listing windows does real work per keystroke; it must never block the panel.
 #[tauri::command(async)]
-fn search(query: String, state: State<AppState>) -> SearchResult {
+fn search(query: String, app: AppHandle, state: State<AppState>, files: State<Arc<FileSearch>>) -> SearchResult {
     let route = query::route(&query);
     let (max, web, shortcuts) = {
         let loaded = state.loaded.lock().unwrap();
         let search = &loaded.config.search;
         (loaded.config.behavior.max_results, search.web.clone(), search.shortcuts.clone())
     };
-    let mut loading = false;
+    let (mut loading, mut capped) = (false, false);
     let apps = match &route {
+        query::Route::Files(q) => {
+            let cfg = state.loaded.lock().unwrap().config.files.clone();
+            let emit = move || {
+                let _ = app.emit("index_updated", ()); // fills a "Searching your files…" panel
+            };
+            let (rows, c, l) = file_rows(&files, q, &cfg, max, emit);
+            (capped, loading) = (c, l);
+            rows
+        }
         query::Route::Apps(q) => {
             let index = state.index.lock().unwrap();
             loading = index.is_empty() && state.refreshing.load(SeqCst);
@@ -256,7 +321,7 @@ fn search(query: String, state: State<AppState>) -> SearchResult {
         query::Route::Command(_) => state.history.lock().unwrap().commands.clone(),
         _ => Vec::new(),
     };
-    SearchResult { route: route.name(), rows: query::assemble(&route, apps, &web, &shortcuts, windows, &commands, max), loading }
+    SearchResult { route: route.name(), rows: query::assemble(&route, apps, &web, &shortcuts, windows, &commands, max), loading, capped }
 }
 
 // async: runs off the main thread, so a slow shell launch never freezes the panel.
@@ -285,6 +350,13 @@ fn launch(id: String, alt: Option<bool>, app: AppHandle, state: State<AppState>)
                 return Err("Web search is turned off in config.toml".into());
             }
             apps::shell_open(&query::web_url(&template, &q)).map_err(|_| "Couldn't open your browser".to_string())?;
+        }
+        // Only what file search just showed may be opened; file opens aren't kept in history.
+        Id::File(path) => {
+            if !app.state::<Arc<FileSearch>>().allowed(&path) {
+                return Err("That file isn't in your search anymore".into());
+            }
+            if alt { apps::reveal(&path)? } else { apps::shell_open(&path).map_err(|_| format!("Couldn't open {path}"))? }
         }
         Id::Site { key, q } => {
             let template = state.loaded.lock().unwrap().config.search.shortcuts.get(&key).cloned();
@@ -342,6 +414,7 @@ fn main() {
             let config_path = paths::config_dir().join("config.toml");
             let (loaded, _) = config::load_or_create(&config_path);
             let history_path = paths::config_dir().join("history.json");
+            app.manage(Arc::new(FileSearch::new(files::IDLE, std::time::Duration::ZERO)));
             app.manage(AppState {
                 index: Mutex::new(Vec::new()),
                 refreshing: AtomicBool::new(false),
@@ -389,6 +462,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lone_slash_never_touches_file_search() {
+        let fs = Arc::new(FileSearch::new(std::time::Duration::from_millis(10), std::time::Duration::ZERO));
+        let cfg = config::parse(config::DEFAULT_TOML).config.files;
+        let (rows, capped, loading) = file_rows(&fs, "", &cfg, 8, || {});
+        assert!(rows.is_empty() && !capped && !loading);
+        assert!(!fs.has_list() && !fs.building.load(SeqCst) && !fs.dropper.load(SeqCst));
+    }
 
     #[test]
     fn tried_list_is_capped() {

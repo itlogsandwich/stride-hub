@@ -4,7 +4,9 @@
 use std::collections::VecDeque;
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// At most this many names are kept: roughly 15 MB at the most.
 pub const CAP: usize = 100_000;
@@ -68,6 +70,7 @@ impl FileList {
     }
 
     /// Bytes held, for the measurements.
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.paths.capacity() + self.entries.capacity() * size_of::<Entry>()
     }
@@ -131,6 +134,182 @@ pub fn search(list: &FileList, query: &str, max: usize) -> Vec<usize> {
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     hits.into_iter().take(max).map(|(_, i)| i).collect()
+}
+
+/// A list older than this is rebuilt on the next `/` search (the old one answers meanwhile).
+const STALE: Duration = Duration::from_secs(10 * 60);
+/// Dropped this long after the last `/` search.
+pub const IDLE: Duration = Duration::from_secs(30 * 60);
+const LIVE_BUDGET: Duration = Duration::from_millis(150);
+const LIVE_MAX: usize = 200;
+
+pub struct FileHit {
+    pub path: String,
+    pub name: String,
+    pub dir: bool,
+}
+
+pub struct Answer {
+    pub hits: Vec<FileHit>,
+    pub capped: bool,
+    /// The list is still being built and nothing was found yet: "Searching your files…".
+    pub loading: bool,
+}
+
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+fn now_ms() -> u64 {
+    START.elapsed().as_millis() as u64
+}
+
+/// File search's state. Nothing exists until the first `/` search; 30 minutes after the last
+/// one the list is dropped and every thread is gone again (plan 0.4 §4.1, A2).
+pub struct FileSearch {
+    list: Mutex<Option<Arc<FileList>>>,
+    pub(crate) building: AtomicBool,
+    /// When the last `/` search ran, in ms since START.
+    last_used: AtomicU64,
+    pub(crate) dropper: AtomicBool,
+    /// Paths the newest live walk found, so they can be opened while the list is building.
+    pub(crate) live: Mutex<Vec<String>>,
+    live_seq: AtomicU64,
+    idle: Duration,
+    /// Only tests set this: a build slower than the idle time.
+    build_delay: Duration,
+}
+
+impl FileSearch {
+    pub fn new(idle: Duration, build_delay: Duration) -> FileSearch {
+        FileSearch {
+            list: Mutex::new(None),
+            building: AtomicBool::new(false),
+            last_used: AtomicU64::new(0),
+            dropper: AtomicBool::new(false),
+            live: Mutex::new(Vec::new()),
+            live_seq: AtomicU64::new(0),
+            idle,
+            build_delay,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_list(&self) -> bool {
+        self.list.lock().unwrap().is_some()
+    }
+
+    /// Answer a `/` search. `on_built` runs after a (re)build, to refresh a waiting panel.
+    pub fn query(
+        self: &Arc<Self>,
+        q: &str,
+        roots: &[PathBuf],
+        skip: &[String],
+        max: usize,
+        on_built: impl FnOnce() + Send + 'static,
+    ) -> Answer {
+        self.last_used.store(now_ms(), SeqCst);
+        let current = self.list.lock().unwrap().clone(); // the lock is never held while searching
+        let usable = current.filter(|l| l.roots == roots && l.skip == skip);
+        if !usable.as_ref().is_some_and(|l| l.built.elapsed() < STALE) {
+            self.start_build(roots, skip, on_built);
+        }
+        let answer = match &usable {
+            Some(list) => Answer { hits: hits(list, &search(list, q, max)), capped: list.capped, loading: false },
+            None => {
+                let hits = self.live_walk(q, roots, skip, max);
+                Answer { loading: hits.is_empty() && self.building.load(SeqCst), hits, capped: false }
+            }
+        };
+        self.arm_drop();
+        answer
+    }
+
+    /// Whether the page may open `path`: only what this search showed (plan 0.4 §4.1).
+    pub fn allowed(&self, path: &str) -> bool {
+        self.live.lock().unwrap().iter().any(|p| p == path) || self.list.lock().unwrap().as_ref().is_some_and(|l| l.contains(path))
+    }
+
+    /// Up to 150 ms of walking for this keystroke; a newer keystroke stops it (A7).
+    fn live_walk(&self, q: &str, roots: &[PathBuf], skip: &[String], max: usize) -> Vec<FileHit> {
+        let seq = self.live_seq.fetch_add(1, SeqCst) + 1;
+        let deadline = Instant::now() + LIVE_BUDGET;
+        let by_path = q.contains('\\');
+        let mut fuzzy = crate::search::Fuzzy::new(q);
+        let stop = || Instant::now() > deadline || self.live_seq.load(SeqCst) != seq;
+        let (found, _) = walk(roots, skip, LIVE_MAX, true, stop, |path, name, _| fuzzy.score(if by_path { path } else { name }).is_some());
+        let hits = hits(&found, &search(&found, q, max));
+        if self.live_seq.load(SeqCst) == seq {
+            *self.live.lock().unwrap() = hits.iter().map(|h| h.path.clone()).collect(); // replaced, never added to
+        }
+        hits
+    }
+
+    fn start_build(self: &Arc<Self>, roots: &[PathBuf], skip: &[String], on_built: impl FnOnce() + Send + 'static) {
+        if self.building.swap(true, SeqCst) {
+            return; // one walk at a time
+        }
+        let (me, roots, skip) = (Arc::clone(self), roots.to_vec(), skip.to_vec());
+        std::thread::spawn(move || {
+            below_normal_priority();
+            std::thread::sleep(me.build_delay);
+            let (list, _) = walk(&roots, &skip, CAP, false, || false, |_, _, _| true);
+            *me.list.lock().unwrap() = Some(Arc::new(list));
+            me.building.store(false, SeqCst);
+            me.arm_drop(); // a list stored after the dropper left still gets dropped (A2)
+            on_built();
+        });
+    }
+
+    /// At most one sleeping thread, which drops the list `idle` after the last search, then
+    /// exits. A search during the drop arms a new one.
+    fn arm_drop(self: &Arc<Self>) {
+        if self.dropper.swap(true, SeqCst) {
+            return;
+        }
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            let idle = me.idle.as_millis() as u64;
+            loop {
+                let due = me.last_used.load(SeqCst) + idle;
+                let now = now_ms();
+                if now < due {
+                    std::thread::sleep(Duration::from_millis(due - now));
+                    continue;
+                }
+                {
+                    let mut list = me.list.lock().unwrap();
+                    if now_ms() < me.last_used.load(SeqCst) + idle {
+                        continue; // a search arrived while we woke
+                    }
+                    *list = None;
+                    me.live.lock().unwrap().clear();
+                    me.dropper.store(false, SeqCst);
+                }
+                if now_ms() < me.last_used.load(SeqCst) + idle {
+                    me.arm_drop(); // a search slipped in as we let go
+                }
+                return;
+            }
+        });
+    }
+}
+
+fn hits(list: &FileList, indices: &[usize]) -> Vec<FileHit> {
+    indices.iter().map(|&i| FileHit { path: list.path(i).to_string(), name: list.name(i).to_string(), dir: list.is_dir(i) }).collect()
+}
+
+fn below_normal_priority() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+}
+
+/// The folder a file is in, for its detail line: `Documents\Finance` inside the profile,
+/// otherwise the full folder path.
+pub fn parent_label(path: &str, profile: &str) -> String {
+    let parent = path.rsplit_once('\\').map_or("", |(p, _)| p);
+    let inside = parent.len() > profile.len()
+        && parent[..profile.len()].eq_ignore_ascii_case(profile)
+        && parent.as_bytes()[profile.len()] == b'\\';
+    if inside { parent[profile.len() + 1..].to_string() } else { parent.to_string() }
 }
 
 /// Desktop, Documents, Downloads, Pictures, Music and Videos (wherever the user moved them),
@@ -360,6 +539,103 @@ mod tests {
         assert!(warnings.iter().any(|w| w.contains(r"\\srv\share")), "{warnings:?}");
     }
 
+    fn searcher(idle_ms: u64, build_delay_ms: u64) -> Arc<FileSearch> {
+        Arc::new(FileSearch::new(Duration::from_millis(idle_ms), Duration::from_millis(build_delay_ms)))
+    }
+
+    fn wait_until(what: &str, ms: u64, f: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while !f() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn first_query_answers_live_then_builds_the_list() {
+        let t = Tree::new("lifecycle");
+        t.file(r"Finance\Budget 2026.xlsx");
+        let fs = searcher(60_000, 0);
+        let first = fs.query("budget", &[t.0.clone()], &[], 8, || {});
+        assert_eq!(first.hits.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["Budget 2026.xlsx"]);
+        wait_until("the build", 2000, || fs.has_list());
+        let second = fs.query("budget", &[t.0.clone()], &[], 8, || {});
+        assert_eq!(second.hits.len(), 1);
+        assert!(!second.loading);
+    }
+
+    #[test]
+    fn drop_after_idle() {
+        let t = Tree::new("drop");
+        t.file("a.txt");
+        let fs = searcher(50, 0);
+        fs.query("a", &[t.0.clone()], &[], 8, || {});
+        wait_until("the drop", 2000, || !fs.has_list() && !fs.building.load(SeqCst) && !fs.dropper.load(SeqCst));
+        assert!(fs.live.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn slow_build_still_dropped() {
+        let t = Tree::new("slowbuild");
+        t.file("a.txt");
+        let fs = searcher(50, 300); // the build finishes long after the idle time
+        fs.query("a", &[t.0.clone()], &[], 8, || {});
+        std::thread::sleep(Duration::from_millis(100)); // the first dropper has come and gone
+        wait_until("the build", 3000, || !fs.building.load(SeqCst));
+        wait_until("the drop after the build", 3000, || !fs.has_list() && !fs.dropper.load(SeqCst));
+    }
+
+    #[test]
+    fn newer_search_postpones_drop() {
+        let t = Tree::new("postpone");
+        t.file("a.txt");
+        let fs = searcher(400, 0);
+        fs.query("a", &[t.0.clone()], &[], 8, || {});
+        wait_until("the build", 2000, || fs.has_list());
+        std::thread::sleep(Duration::from_millis(250));
+        let second = Instant::now();
+        fs.query("a", &[t.0.clone()], &[], 8, || {});
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(fs.has_list(), "kept: the newest search was only 250 ms ago");
+        wait_until("the drop", 3000, || !fs.has_list());
+        let after = second.elapsed();
+        assert!(after >= Duration::from_millis(400) && after < Duration::from_millis(900), "dropped {after:?} after the newest search");
+    }
+
+    #[test]
+    fn config_change_rebuilds() {
+        let a = Tree::new("cfg-a");
+        a.file("alpha.txt");
+        let b = Tree::new("cfg-b");
+        b.file("beta.txt");
+        let fs = searcher(60_000, 0);
+        fs.query("alpha", &[a.0.clone()], &[], 8, || {});
+        wait_until("the build", 2000, || fs.has_list());
+        let now = fs.query("beta", &[b.0.clone()], &[], 8, || {});
+        assert_eq!(now.hits.len(), 1, "a list built from other folders never answers");
+    }
+
+    #[test]
+    fn open_file_refuses_unlisted_path() {
+        let t = Tree::new("allowed");
+        let f = t.file("a.txt");
+        let fs = searcher(60_000, 0);
+        fs.query("a", &[t.0.clone()], &[], 8, || {});
+        assert!(fs.allowed(f.to_str().unwrap()), "found by the live walk");
+        wait_until("the build", 2000, || fs.has_list());
+        assert!(fs.allowed(f.to_str().unwrap()), "in the list");
+        assert!(!fs.allowed(r"C:\Windows\System32\cmd.exe"));
+    }
+
+    #[test]
+    fn parent_label_relative_to_profile() {
+        let me = r"C:\Users\me";
+        assert_eq!(parent_label(r"C:\Users\me\Documents\Finance\a.xlsx", me), r"Documents\Finance");
+        assert_eq!(parent_label(r"C:\Users\me\a.txt", me), r"C:\Users\me");
+        assert_eq!(parent_label(r"D:\Projects\home\b.md", me), r"D:\Projects\home");
+        assert_eq!(parent_label(r"C:\Users\meadow\c.txt", me), r"C:\Users\meadow");
+    }
+
     #[test]
     fn single_quoted_folders_parse() {
         let l = crate::config::parse("[files]\nfolders = ['D:\\Projects']\n");
@@ -379,6 +655,36 @@ mod tests {
         let t = std::time::Instant::now();
         let hits = search(&list, "notes", 8);
         eprintln!("search 'notes': {} hits in {:?}", hits.len(), t.elapsed());
+    }
+
+    fn memory_kb() -> (u64, u64) {
+        let ps = format!("$p = Get-Process -Id {}; \"$($p.WorkingSet64/1KB) $($p.PrivateMemorySize64/1KB)\"", std::process::id());
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ps]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut it = text.split_whitespace().map(|n| n.parse::<f64>().unwrap_or(0.0) as u64);
+        (it.next().unwrap_or(0), it.next().unwrap_or(0))
+    }
+
+    // The owner's real folders: `cargo test measure_lifecycle -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn measure_lifecycle() {
+        let (roots, _) = known_roots(&[]);
+        let skip = crate::config::parse(crate::config::DEFAULT_TOML).config.files.skip;
+        let fs = searcher(1500, 0);
+        let before = memory_kb();
+        let t = Instant::now();
+        let first = fs.query("notes", &roots, &skip, 8, || {});
+        eprintln!("first (live) query: {} hits in {:?}", first.hits.len(), t.elapsed());
+        wait_until("the build", 30_000, || !fs.building.load(SeqCst) && fs.has_list());
+        let built = memory_kb();
+        let t = Instant::now();
+        let warm = fs.query("notes", &roots, &skip, 8, || {});
+        eprintln!("warm query: {} hits in {:?}", warm.hits.len(), t.elapsed());
+        wait_until("the drop", 30_000, || !fs.has_list() && !fs.dropper.load(SeqCst));
+        std::thread::sleep(Duration::from_millis(300));
+        let after = memory_kb();
+        eprintln!("working set / private KB: before {before:?}, built {built:?}, dropped {after:?}");
     }
 
     #[test]

@@ -15,7 +15,8 @@ let cfg = null;
 let km = null;
 let rows = [];
 let route = 'apps'; // which kind of search the last answer was for (from Rust)
-let loading = false; // the first app scan is still running
+let loading = false; // the first app scan (or file-list build) is still running
+let capped = false; // file search hit its name cap
 let sel = 0;
 let helpOpen = false;
 let error = '';
@@ -142,7 +143,7 @@ function renderHelp() {
   help.append(
     section('INSERT', cfg.keys.insert, [['open row', 'Alt+1–9'], ['normal mode', cfg.keys.normalSequence]]),
     section('NORMAL', cfg.keys.normal, [['open row', '1–9']]),
-    section('PREFIXES', {}, [['calculator', '='], ['windows', 'w␣'], ['run a command', '>']]),
+    section('PREFIXES', {}, [['calculator', '='], ['windows', 'w␣'], ['run a command', '>'], ['files', '/']]),
   );
 }
 
@@ -161,7 +162,7 @@ function render() {
   const mode = $('mode');
   mode.className = `mode ${km.mode}`;
   mode.textContent = km.mode.toUpperCase();
-  $('count').textContent = countLabel(route, rows);
+  $('count').textContent = countLabel(route, rows, capped);
   $('helpkey').textContent = label(cfg.keys.normal.help?.[0] ?? '?');
   requestAnimationFrame(fitWindow);
 }
@@ -180,6 +181,7 @@ function refresh() {
     rows = result.rows;
     route = result.route;
     loading = result.loading;
+    capped = result.capped;
     sel = 0;
     render();
   }).catch((e) => {

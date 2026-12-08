@@ -49,3 +49,14 @@ test('alt note names the bound key per row kind', () => {
   assert.equal(altNote('app', 'Ctrl+Enter'), '');
   assert.equal(altNote('run', undefined), ''); // alt unbound: no hint
 });
+
+test('files count label and capped note', () => {
+  assert.equal(countLabel('files', [r('file'), r('file')], false), '2 files');
+  assert.equal(countLabel('files', [r('file')], true), '1 file (list capped)');
+  assert.equal(countLabel('files', [r('info')], false), '0 files');
+});
+
+test('files empty text', () => {
+  assert.equal(emptyText('files'), 'No files found');
+  assert.equal(emptyText('files', true), 'Searching your files…');
+});

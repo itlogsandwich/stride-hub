@@ -10,6 +10,8 @@ pub enum Route {
     Windows(String),
     Command(String),
     Calc(String),
+    /// `/name`: files and folders by name (plan 0.4 §4.1).
+    Files(String),
 }
 
 impl Route {
@@ -20,6 +22,7 @@ impl Route {
             Route::Windows(_) => "windows",
             Route::Command(_) => "command",
             Route::Calc(_) => "calc",
+            Route::Files(_) => "files",
         }
     }
 }
@@ -32,6 +35,9 @@ pub fn route(query: &str) -> Route {
     }
     if let Some(rest) = q.strip_prefix('>') {
         return Route::Command(rest.trim().to_string());
+    }
+    if let Some(rest) = q.strip_prefix('/') {
+        return Route::Files(rest.trim().to_string());
     }
     if let Some(rest) = q.strip_prefix('=') {
         return Route::Calc(rest.trim().to_string());
@@ -167,6 +173,8 @@ pub enum Id {
     Command(String),
     /// A web shortcut: the URL is rebuilt from config, the page only supplies the words.
     Site { key: String, q: String },
+    /// A file or folder from file search; launch checks it was really shown.
+    File(String),
 }
 
 pub fn parse_id(id: &str) -> Option<Id> {
@@ -178,6 +186,9 @@ pub fn parse_id(id: &str) -> Option<Id> {
     }
     if let Some(q) = id.strip_prefix("web:") {
         return (!q.trim().is_empty()).then(|| Id::Web(q.to_string()));
+    }
+    if let Some(path) = id.strip_prefix("file:") {
+        return (!path.is_empty()).then(|| Id::File(path.to_string()));
     }
     if let Some(rest) = id.strip_prefix("site:") {
         let (key, q) = rest.split_once(':')?;
@@ -251,6 +262,9 @@ pub fn assemble(
             hits.sort_by(|a, b| b.0.cmp(&a.0)); // stable: ties keep the most-recent order
             hits.into_iter().take(max).map(|(_, w)| w).collect()
         }
+        // File rows come in ranked through `apps`; an empty `/` only says what to do.
+        Route::Files(q) if q.is_empty() => vec![row(String::new(), "Type to search your files".into(), String::new(), "info")],
+        Route::Files(_) => apps.into_iter().take(max).collect(),
         Route::Command(rest) => {
             let mut rows = Vec::new();
             if !rest.is_empty() {
@@ -396,6 +410,36 @@ mod tests {
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn route_files_prefix() {
+        assert_eq!(route("/budget"), Route::Files("budget".into()));
+        assert_eq!(route("/"), Route::Files(String::new()));
+        assert_eq!(route(" /x "), Route::Files("x".into()));
+        assert_eq!(route("/budget").name(), "files");
+    }
+
+    #[test]
+    fn route_plain_query_is_apps() {
+        assert_eq!(route("notepad"), Route::Apps("notepad".into()));
+        assert_eq!(route("a/b"), Route::Apps("a/b".into()));
+    }
+
+    #[test]
+    fn empty_files_query_shows_hint() {
+        let rows = asm(&route("/"), vec![], WEB, vec![], &[], 8);
+        assert_eq!(kinds(&rows), ["info"]);
+        assert_eq!(rows[0].name, "Type to search your files");
+        let found = asm(&route("/x"), apps(12), WEB, vec![], &[], 8);
+        assert_eq!(found.len(), 8, "file rows arrive through the apps parameter, capped at max");
+        assert!(found.iter().all(|r| r.kind != "web"), "no web row in file search");
+    }
+
+    #[test]
+    fn parse_file_id() {
+        assert_eq!(parse_id("file:C:/x/a b.txt"), Some(Id::File("C:/x/a b.txt".into())));
+        assert_eq!(parse_id("file:"), None);
     }
 
     #[test]

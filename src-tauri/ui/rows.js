@@ -2,8 +2,12 @@
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-export function countLabel(route, rows) {
+export function countLabel(route, rows, capped = false) {
   if (route === 'windows') return plural(rows.length, 'window', 'windows');
+  if (route === 'files') {
+    const n = plural(rows.filter((r) => r.kind === 'file').length, 'file', 'files');
+    return capped ? `${n} (list capped)` : n;
+  }
   if (route === 'command') return plural(rows.filter((r) => r.kind === 'command').length, 'recent command', 'recent commands');
   return plural(rows.filter((r) => r.kind !== 'info').length, 'result', 'results');
 }
@@ -12,6 +16,7 @@ export function countLabel(route, rows) {
 export function emptyText(route, loading = false) {
   if (route === 'windows') return 'No windows';
   if (route === 'command') return 'No recent commands';
+  if (route === 'files') return loading ? 'Searching your files…' : 'No files found';
   return loading ? 'Finding your apps…' : 'No apps found';
 }
 

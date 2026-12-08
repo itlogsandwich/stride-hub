@@ -56,6 +56,7 @@ The start of what you type decides what Stride searches:
 | `=` | the calculator only | copies the answer |
 | `w` and a space | your open windows, the one you came from first | switches to the window |
 | `>` | a command to run, plus your recent commands | runs it, like Win+R |
+| `/` | your files and folders, by name | opens it; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> opens its folder |
 | a shortcut and a space, like `yt cats` | one site: `yt` YouTube, `gh` GitHub, `wiki` Wikipedia, `maps` Google Maps, or your own | searches that site |
 
 **Calculator:**
@@ -67,6 +68,12 @@ The start of what you type decides what Stride searches:
 
 **Unit conversion:** type `10 km in mi`, `72 f to c` or `1.5 gb in mb` (`in` or `to`), and the answer is on top; Enter copies the number.
 - Length (mm cm m km in ft yd mi), weight (g kg oz lb), temperature (c f k), volume (ml l floz cup gal, US), data (b kb mb gb tb, 1024-based like Explorer), time (s min h day week) and speed (kmh mph ms, where `ms` is metres per second).
+
+**Files:** `/budget` finds files and folders by name, without the Windows Search index (it can stay off).
+- Searched: your Desktop, Documents, Downloads, Pictures, Music and Videos, plus any folders or drives in `[files] folders`. Network folders aren't searched.
+- Stride lists names the first time you search, in about a second, keeps that list in memory (under a megabyte for most people, capped at 100,000 files), and drops it 30 minutes after your last file search. Nothing runs in the background and nothing is written to disk.
+- OneDrive files that are online only are found by name but never downloaded.
+- Add `\` to match the folder too: `/finance\notes`.
 
 **Windows:** `w`, Space, then Enter takes you back to the window you were just in, like Alt+Tab. Minimized windows are restored, and windows running as administrator can be switched to as well.
 
@@ -130,6 +137,10 @@ web = "https://www.google.com/search?q={}"   # any engine; {} is your search; ""
 [search.shortcuts]              # "yt cats" searches YouTube; add your own, "" removes one
 yt = "https://www.youtube.com/results?search_query={}"
 ddg = "https://duckduckgo.com/?q={}"
+
+[files]
+folders = ['D:\Projects']       # searched with / on top of your usual folders
+skip = ["node_modules", ".git", "target"]
 
 [run]
 shell = "cmd"                   # Ctrl+Enter terminal: "cmd", "powershell" or "pwsh"
