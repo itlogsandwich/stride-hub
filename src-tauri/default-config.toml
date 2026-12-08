@@ -65,6 +65,14 @@ alt = ["o", "Ctrl+Enter"]
 # Web search used by the last row. {} is replaced by your search. "" turns the row off.
 web = "https://www.google.com/search?q={}"
 
+[search.shortcuts]
+# Type the keyword, a space and your search: "yt cats" searches YouTube. Add your own;
+# "" removes one of these.
+yt = "https://www.youtube.com/results?search_query={}"
+gh = "https://github.com/search?q={}"
+wiki = "https://en.wikipedia.org/w/index.php?search={}"
+maps = "https://www.google.com/maps/search/{}"
+
 [run]
 # The terminal Ctrl+Enter runs a > command in: "cmd", "powershell" or "pwsh".
 # It opens in your default terminal app (Windows Terminal on Windows 11).

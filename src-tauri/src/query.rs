@@ -1,6 +1,8 @@
 //! What the search box is asking for (spec 0.2 §1.1), plus the pure helpers behind web
 //! search and running commands.
 
+use std::collections::BTreeMap;
+
 /// Which kind of search a query is. Prefixes are fixed: `w ` windows, `>` run, `=` calculator.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
@@ -144,6 +146,16 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// `yt cats` → ("yt", "cats") when `yt` is a shortcut keyword (any case). The keyword needs its
+/// space and some words after it, so `yt` alone or `ytmusic` stay app searches. Returns the
+/// map's own key, so the row id always names a real shortcut.
+pub fn shortcut<'a, 'm>(q: &'a str, shortcuts: &'m BTreeMap<String, String>) -> Option<(&'m str, &'a str)> {
+    let (word, rest) = q.split_once(' ')?;
+    let rest = rest.trim();
+    let key = shortcuts.get_key_value(&word.to_lowercase())?.0;
+    (!rest.is_empty()).then_some((key.as_str(), rest))
+}
+
 /// What `launch` was asked to act on. Calculator and info rows never come here: the page
 /// copies calculator answers itself, and info rows do nothing.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,6 +165,8 @@ pub enum Id {
     Web(String),
     Window { hwnd: isize, pid: u32 },
     Command(String),
+    /// A web shortcut: the URL is rebuilt from config, the page only supplies the words.
+    Site { key: String, q: String },
 }
 
 pub fn parse_id(id: &str) -> Option<Id> {
@@ -164,6 +178,10 @@ pub fn parse_id(id: &str) -> Option<Id> {
     }
     if let Some(q) = id.strip_prefix("web:") {
         return (!q.trim().is_empty()).then(|| Id::Web(q.to_string()));
+    }
+    if let Some(rest) = id.strip_prefix("site:") {
+        let (key, q) = rest.split_once(':')?;
+        return (!key.is_empty() && !q.trim().is_empty()).then(|| Id::Site { key: key.into(), q: q.into() });
     }
     if let Some(c) = id.strip_prefix("cmd:") {
         return (!c.trim().is_empty()).then(|| Id::Command(c.to_string()));
@@ -181,11 +199,30 @@ fn row(id: String, name: String, detail: String, kind: &'static str) -> Row {
 
 /// The final list for a query (plan 0.2 §1.8). Pure: the caller passes the ranked apps, the
 /// open windows (the saved one first) and past commands (newest first).
-pub fn assemble(route: &Route, apps: Vec<Row>, web_template: &str, windows: Vec<Row>, commands: &[String], max: usize) -> Vec<Row> {
+pub fn assemble(
+    route: &Route,
+    apps: Vec<Row>,
+    web_template: &str,
+    shortcuts: &BTreeMap<String, String>,
+    windows: Vec<Row>,
+    commands: &[String],
+    max: usize,
+) -> Vec<Row> {
     let max = max.max(1);
     match route {
         Route::Apps(q) => {
             let calc = crate::calc::is_calculation(q).then(|| calc_row(q)).flatten().or_else(|| unit_row(q));
+            // A web shortcut (`yt cats`) takes the web row's place, at the top (plan 0.4 §4.4).
+            if let Some((key, rest)) = shortcut(q, shortcuts) {
+                let host = web_host(&shortcuts[key]);
+                let site = row(format!("site:{key}:{rest}"), format!("Search {host} for \u{201c}{rest}\u{201d}"), format!("{key} shortcut"), "web");
+                let mut rows = vec![site];
+                rows.extend(calc);
+                let slots = max.saturating_sub(rows.len());
+                rows.extend(apps.into_iter().take(slots));
+                rows.truncate(max);
+                return rows;
+            }
             let web = (!q.is_empty() && !web_template.is_empty())
                 .then(|| row(format!("web:{q}"), format!("Search the web for \u{201c}{q}\u{201d}"), web_host(web_template), "web"));
             if max == 1 {
@@ -193,7 +230,7 @@ pub fn assemble(route: &Route, apps: Vec<Row>, web_template: &str, windows: Vec<
                 return calc.or_else(|| apps.into_iter().next()).or(web).into_iter().collect();
             }
             let mut rows: Vec<Row> = calc.into_iter().collect();
-            let slots = max - rows.len() - usize::from(web.is_some());
+            let slots = max.saturating_sub(rows.len() + usize::from(web.is_some()));
             rows.extend(apps.into_iter().take(slots));
             rows.extend(web);
             rows
@@ -349,6 +386,51 @@ mod tests {
 
     const WEB: &str = "https://www.google.com/search?q={}";
 
+    /// `assemble` with no web shortcuts, for the tests that predate them.
+    fn asm(route: &Route, apps: Vec<Row>, web: &str, windows: Vec<Row>, commands: &[String], max: usize) -> Vec<Row> {
+        assemble(route, apps, web, &BTreeMap::new(), windows, commands, max)
+    }
+
+    fn shortcuts() -> BTreeMap<String, String> {
+        [("yt", "https://www.youtube.com/results?search_query={}"), ("gh", "https://github.com/search?q={}")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn shortcut_needs_space_and_rest() {
+        let s = shortcuts();
+        assert_eq!(shortcut("yt cats", &s), Some(("yt", "cats")));
+        assert_eq!(shortcut("YT cats and dogs", &s), Some(("yt", "cats and dogs")));
+        for q in ["yt", "yt ", "ytmusic", "gh", "maps x", "x yt cats"] {
+            assert_eq!(shortcut(q, &s), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn shortcut_row_replaces_web_row_at_top() {
+        let rows = assemble(&route("YT cats"), apps(3), WEB, &shortcuts(), vec![], &[], 8);
+        assert_eq!(rows[0].id, "site:yt:cats");
+        assert_eq!(rows[0].kind, "web");
+        assert!(rows[0].name.contains("youtube.com") && rows[0].name.contains("cats"), "{}", rows[0].name);
+        assert_eq!(rows.iter().filter(|r| r.kind == "web").count(), 1, "only one web row");
+        assert_eq!(kinds(&assemble(&route("yt cats"), apps(3), WEB, &shortcuts(), vec![], &[], 1)), ["web"]);
+        // works with web search turned off
+        assert_eq!(assemble(&route("yt cats"), vec![], "", &shortcuts(), vec![], &[], 8)[0].id, "site:yt:cats");
+        // a shortcut keyword plus maths, with room for two rows, must not underflow
+        let mut nums = shortcuts();
+        nums.insert("1".into(), "https://x.test/?q={}".into());
+        assert_eq!(assemble(&route("1 + 1"), apps(3), WEB, &nums, vec![], &[], 2).len(), 2);
+    }
+
+    #[test]
+    fn parse_site_id() {
+        assert_eq!(parse_id("site:yt:cats: the musical"), Some(Id::Site { key: "yt".into(), q: "cats: the musical".into() }));
+        assert_eq!(parse_id("site:yt:"), None);
+        assert_eq!(parse_id("site:"), None);
+    }
+
     fn app(name: &str) -> Row {
         Row { id: format!("id:{name}"), name: name.into(), detail: String::new(), icon: None, kind: "app" }
     }
@@ -371,7 +453,7 @@ mod tests {
 
     #[test]
     fn apps_route_calc_first_web_last() {
-        let rows = assemble(&route("1+1"), apps(2), WEB, vec![], &[], 8);
+        let rows = asm(&route("1+1"), apps(2), WEB, vec![], &[], 8);
         assert_eq!(kinds(&rows), ["calc", "app", "app", "web"]);
         assert_eq!(rows[0].id, "calc:2");
         assert_eq!(rows[0].name, "= 2");
@@ -381,8 +463,8 @@ mod tests {
 
     #[test]
     fn apps_route_fills_between_within_max_results() {
-        assert_eq!(assemble(&route("app"), apps(20), WEB, vec![], &[], 8).len(), 8);
-        let rows = assemble(&route("1*2"), apps(20), WEB, vec![], &[], 8);
+        assert_eq!(asm(&route("app"), apps(20), WEB, vec![], &[], 8).len(), 8);
+        let rows = asm(&route("1*2"), apps(20), WEB, vec![], &[], 8);
         assert_eq!(rows.len(), 8);
         assert_eq!(kinds(&rows)[0], "calc");
         assert_eq!(kinds(&rows)[7], "web");
@@ -390,25 +472,25 @@ mod tests {
 
     #[test]
     fn max_results_one_calc_then_app_then_web() {
-        assert_eq!(kinds(&assemble(&route("1+1"), apps(3), WEB, vec![], &[], 1)), ["calc"]);
-        assert_eq!(kinds(&assemble(&route("app"), apps(3), WEB, vec![], &[], 1)), ["app"]);
-        assert_eq!(kinds(&assemble(&route("zzqx"), vec![], WEB, vec![], &[], 1)), ["web"]);
+        assert_eq!(kinds(&asm(&route("1+1"), apps(3), WEB, vec![], &[], 1)), ["calc"]);
+        assert_eq!(kinds(&asm(&route("app"), apps(3), WEB, vec![], &[], 1)), ["app"]);
+        assert_eq!(kinds(&asm(&route("zzqx"), vec![], WEB, vec![], &[], 1)), ["web"]);
     }
 
     #[test]
     fn web_row_needs_non_empty_query_and_template() {
-        assert_eq!(kinds(&assemble(&route(""), apps(2), WEB, vec![], &[], 8)), ["app", "app"]);
-        assert_eq!(kinds(&assemble(&route("x"), apps(2), "", vec![], &[], 8)), ["app", "app"]);
-        assert_eq!(kinds(&assemble(&route("zzqx"), vec![], WEB, vec![], &[], 8)), ["web"]);
+        assert_eq!(kinds(&asm(&route(""), apps(2), WEB, vec![], &[], 8)), ["app", "app"]);
+        assert_eq!(kinds(&asm(&route("x"), apps(2), "", vec![], &[], 8)), ["app", "app"]);
+        assert_eq!(kinds(&asm(&route("zzqx"), vec![], WEB, vec![], &[], 8)), ["web"]);
     }
 
     #[test]
     fn calc_route_answer_or_info() {
-        let r = assemble(&route("= 2^10"), apps(3), WEB, vec![], &[], 8);
+        let r = asm(&route("= 2^10"), apps(3), WEB, vec![], &[], 8);
         assert_eq!((kinds(&r), r[0].id.as_str()), (vec!["calc"], "calc:1024"));
-        let bad = assemble(&route("= 1+"), apps(3), WEB, vec![], &[], 8);
+        let bad = asm(&route("= 1+"), apps(3), WEB, vec![], &[], 8);
         assert_eq!((kinds(&bad), bad[0].name.as_str()), (vec!["info"], "Not a calculation"));
-        let nan = assemble(&route("=1/0"), apps(3), WEB, vec![], &[], 8);
+        let nan = asm(&route("=1/0"), apps(3), WEB, vec![], &[], 8);
         assert_eq!((kinds(&nan), nan[0].name.as_str()), (vec!["info"], "Not a number"));
         assert_eq!(nan[0].id, "");
     }
@@ -416,31 +498,31 @@ mod tests {
     #[test]
     fn windows_route_pins_saved_only_when_rest_empty() {
         let ws = vec![win("Saved one"), win("Zeta"), win("Alpha")];
-        assert_eq!(names(&assemble(&route("w "), vec![], WEB, ws.clone(), &[], 8)), ["Saved one", "Zeta", "Alpha"]);
-        assert_eq!(names(&assemble(&route("w alpha"), vec![], WEB, ws, &[], 8)), ["Alpha"]);
+        assert_eq!(names(&asm(&route("w "), vec![], WEB, ws.clone(), &[], 8)), ["Saved one", "Zeta", "Alpha"]);
+        assert_eq!(names(&asm(&route("w alpha"), vec![], WEB, ws, &[], 8)), ["Alpha"]);
     }
 
     #[test]
     fn windows_route_typed_sorts_by_score_ties_by_recency() {
         let ws = vec![win("notes b"), win("notes a"), win("my notebook notes")];
-        let rows = assemble(&route("w notes"), vec![], WEB, ws, &[], 8);
+        let rows = asm(&route("w notes"), vec![], WEB, ws, &[], 8);
         assert_eq!(rows.len(), 3);
         // the two equally good matches keep their order from the window list
         let a = names(&rows).iter().position(|n| *n == "notes a").unwrap();
         let b = names(&rows).iter().position(|n| *n == "notes b").unwrap();
         assert!(b < a, "{:?}", names(&rows));
-        assert_eq!(assemble(&route("w x"), vec![], WEB, (0..20).map(|i| win(&format!("x{i}"))).collect(), &[], 8).len(), 8);
+        assert_eq!(asm(&route("w x"), vec![], WEB, (0..20).map(|i| win(&format!("x{i}"))).collect(), &[], 8).len(), 8);
     }
 
     #[test]
     fn command_route_run_row_then_history_without_duplicate() {
         let hist: Vec<String> = vec!["code .".into(), "notepad".into(), "code src".into()];
-        let rows = assemble(&route("> code"), vec![], WEB, vec![], &hist, 8);
+        let rows = asm(&route("> code"), vec![], WEB, vec![], &hist, 8);
         assert_eq!(names(&rows), ["Run \u{201c}code\u{201d}", "code .", "code src"]);
         assert_eq!(rows[0].id, "cmd:code");
-        let dup = assemble(&route("> code ."), vec![], WEB, vec![], &hist, 8);
+        let dup = asm(&route("> code ."), vec![], WEB, vec![], &hist, 8);
         assert_eq!(names(&dup), ["Run \u{201c}code .\u{201d}"]);
-        let recent = assemble(&route(">"), vec![], WEB, vec![], &hist, 8);
+        let recent = asm(&route(">"), vec![], WEB, vec![], &hist, 8);
         assert_eq!(names(&recent), ["code .", "notepad", "code src"]);
     }
 
@@ -448,19 +530,19 @@ mod tests {
 
     #[test]
     fn unit_row_tops_plain_search() {
-        let rows = assemble(&route("10 km in mi"), apps(2), WEB, vec![], &[], 8);
+        let rows = asm(&route("10 km in mi"), apps(2), WEB, vec![], &[], 8);
         assert_eq!(rows[0].kind, "calc");
         assert!(rows[0].id.starts_with("calc:6.21"), "{}", rows[0].id);
         assert!(rows[0].name.ends_with(" mi"), "{}", rows[0].name);
-        let calc = assemble(&route("= 72 f to c"), vec![], WEB, vec![], &[], 8);
+        let calc = asm(&route("= 72 f to c"), vec![], WEB, vec![], &[], 8);
         assert_eq!(calc[0].kind, "calc");
         assert!(calc[0].id.starts_with("calc:22.2"), "{}", calc[0].id);
     }
 
     #[test]
     fn calc_row_never_reorders_apps() {
-        let with_calc = assemble(&route("1+1"), apps(5), "", vec![], &[], 8);
-        let without = assemble(&route("app"), apps(5), "", vec![], &[], 8);
+        let with_calc = asm(&route("1+1"), apps(5), "", vec![], &[], 8);
+        let without = asm(&route("app"), apps(5), "", vec![], &[], 8);
         assert_eq!(names(&with_calc[1..]), names(&without));
     }
 
@@ -473,7 +555,7 @@ mod tests {
             .collect();
         for name in ["7-Zip", "2048", "Notepad++", "Paint (classic)", "1Password", "e-mail"] {
             let ranked: Vec<Row> = rank(&index, name, &History::default(), 0, 8).into_iter().map(Row::from).collect();
-            let rows = assemble(&route(name), ranked, WEB, vec![], &[], 8);
+            let rows = asm(&route(name), ranked, WEB, vec![], &[], 8);
             assert_eq!(rows[0].name, name, "{name}");
             assert!(rows.iter().all(|r| r.kind != "calc"), "{name}");
         }
@@ -481,15 +563,15 @@ mod tests {
 
     #[test]
     fn windows_and_command_routes_never_evaluate() {
-        let w = assemble(&route("w 1+1"), vec![], WEB, vec![win("1+1 notes")], &[], 8);
+        let w = asm(&route("w 1+1"), vec![], WEB, vec![win("1+1 notes")], &[], 8);
         assert!(w.iter().all(|r| r.kind == "window"));
-        let c = assemble(&route("> 1+1"), vec![], WEB, vec![], &[], 8);
+        let c = asm(&route("> 1+1"), vec![], WEB, vec![], &[], 8);
         assert_eq!(kinds(&c), ["run"]);
     }
 
     #[test]
     fn non_calculation_adds_nothing() {
-        let rows = assemble(&route("firefox"), apps(2), "", vec![], &[], 8);
+        let rows = asm(&route("firefox"), apps(2), "", vec![], &[], 8);
         assert!(rows.iter().all(|r| r.kind == "app"));
     }
 

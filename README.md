@@ -56,6 +56,7 @@ The start of what you type decides what Stride searches:
 | `=` | the calculator only | copies the answer |
 | `w` and a space | your open windows, the one you came from first | switches to the window |
 | `>` | a command to run, plus your recent commands | runs it, like Win+R |
+| a shortcut and a space, like `yt cats` | one site: `yt` YouTube, `gh` GitHub, `wiki` Wikipedia, `maps` Google Maps, or your own | searches that site |
 
 **Calculator:**
 - `+ - * / % ^`, parentheses and decimals.
@@ -125,6 +126,10 @@ down = ["j", "Down"]            # remap anything
 
 [search]
 web = "https://www.google.com/search?q={}"   # any engine; {} is your search; "" turns it off
+
+[search.shortcuts]              # "yt cats" searches YouTube; add your own, "" removes one
+yt = "https://www.youtube.com/results?search_query={}"
+ddg = "https://duckduckgo.com/?q={}"
 
 [run]
 shell = "cmd"                   # Ctrl+Enter terminal: "cmd", "powershell" or "pwsh"

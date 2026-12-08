@@ -232,9 +232,10 @@ struct SearchResult {
 #[tauri::command(async)]
 fn search(query: String, state: State<AppState>) -> SearchResult {
     let route = query::route(&query);
-    let (max, web) = {
+    let (max, web, shortcuts) = {
         let loaded = state.loaded.lock().unwrap();
-        (loaded.config.behavior.max_results, loaded.config.search.web.clone())
+        let search = &loaded.config.search;
+        (loaded.config.behavior.max_results, search.web.clone(), search.shortcuts.clone())
     };
     let mut loading = false;
     let apps = match &route {
@@ -254,7 +255,7 @@ fn search(query: String, state: State<AppState>) -> SearchResult {
         query::Route::Command(_) => state.history.lock().unwrap().commands.clone(),
         _ => Vec::new(),
     };
-    SearchResult { route: route.name(), rows: query::assemble(&route, apps, &web, windows, &commands, max), loading }
+    SearchResult { route: route.name(), rows: query::assemble(&route, apps, &web, &shortcuts, windows, &commands, max), loading }
 }
 
 // async: runs off the main thread, so a slow shell launch never freezes the panel.
@@ -282,6 +283,11 @@ fn launch(id: String, alt: Option<bool>, app: AppHandle, state: State<AppState>)
             if template.is_empty() {
                 return Err("Web search is turned off in config.toml".into());
             }
+            apps::shell_open(&query::web_url(&template, &q)).map_err(|_| "Couldn't open your browser".to_string())?;
+        }
+        Id::Site { key, q } => {
+            let template = state.loaded.lock().unwrap().config.search.shortcuts.get(&key).cloned();
+            let template = template.ok_or_else(|| "That shortcut is gone".to_string())?;
             apps::shell_open(&query::web_url(&template, &q)).map_err(|_| "Couldn't open your browser".to_string())?;
         }
         Id::Window { hwnd, pid } => wins::switch_to(hwnd, pid)?,

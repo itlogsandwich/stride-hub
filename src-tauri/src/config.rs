@@ -49,6 +49,36 @@ pub struct Updates {
 pub struct Search {
     /// Web search URL with `{}` for the query; "" turns the web row off.
     pub web: String,
+    /// `yt cats` searches YouTube: keyword (lowercase) → URL with `{}` (plan 0.4 §4.4).
+    pub shortcuts: std::collections::BTreeMap<String, String>,
+}
+
+fn valid_web_template(t: &str) -> bool {
+    (t.starts_with("https://") || t.starts_with("http://")) && t.contains("{}")
+}
+
+/// The user's `[search.shortcuts]` over the defaults, entry by entry: `""` removes a built-in,
+/// a bad entry is dropped on its own with an error, and new keywords are never "unknown".
+fn apply_shortcuts(map: &mut std::collections::BTreeMap<String, String>, user: &Value, errors: &mut Vec<String>) {
+    let Some(table) = user.as_table() else {
+        errors.push("config.toml [search.shortcuts] must be a table of keyword = \"URL\" (using defaults)".into());
+        return;
+    };
+    for (k, v) in table {
+        let key = k.to_lowercase();
+        let bad_key = key.is_empty() || key == "w" || key.contains([' ', ':']) || key.starts_with(['>', '=', '/']);
+        match v.as_str() {
+            Some("") if !bad_key => {
+                map.remove(&key);
+            }
+            Some(url) if !bad_key && valid_web_template(url) => {
+                map.insert(key, url.to_string());
+            }
+            _ => errors.push(format!(
+                "config.toml [search.shortcuts] {k}: needs a one-word keyword (not w, no : or spaces) and an http(s):// URL containing {{}} (ignored)"
+            )),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -148,7 +178,7 @@ fn part<T: DeserializeOwned>(
 pub fn parse(text: &str) -> Loaded {
     let mut config = Config::default();
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
-    let user: Table = match toml::from_str(text) {
+    let mut user: Table = match toml::from_str(text) {
         Ok(t) => t,
         Err(e) => {
             let line = e.span().map(|s| text[..s.start].matches('\n').count() + 1).unwrap_or(1);
@@ -182,13 +212,19 @@ pub fn parse(text: &str) -> Loaded {
     }) {
         config.theme = v;
     }
+    // Shortcuts are checked one by one below, so one bad entry never resets `web`.
+    let user_shortcuts = user.get_mut("search").and_then(Value::as_table_mut).and_then(|t| t.remove("shortcuts"));
+    let (w, e) = (&mut warnings, &mut errors);
     if let Some(v) = part("search", &defaults, &user, w, e, |s: &Search| {
-        let ok = s.web.is_empty()
-            || ((s.web.starts_with("https://") || s.web.starts_with("http://")) && s.web.contains("{}"));
+        let ok = s.web.is_empty() || valid_web_template(&s.web);
         if ok { Ok(()) } else { Err("web must be an http(s):// URL containing {}, or \"\" to turn it off".into()) }
     }) {
         config.search = v;
     }
+    if let Some(v) = user_shortcuts {
+        apply_shortcuts(&mut config.search.shortcuts, &v, &mut errors);
+    }
+    let (w, e) = (&mut warnings, &mut errors);
     if let Some(v) = part("updates", &defaults, &user, w, e, |_: &Updates| Ok(())) {
         config.updates = v;
     }
@@ -337,6 +373,36 @@ shell = \"bash\"
 ");
         assert_eq!(bad.config.run.shell, "cmd");
         assert!(bad.errors[0].contains("run"), "{:?}", bad.errors);
+    }
+
+    #[test]
+    fn shortcuts_defaults_user_added_and_removed() {
+        assert!(parse(DEFAULT_TOML).config.search.shortcuts.contains_key("yt"));
+        let l = parse("[search.shortcuts]
+DDG = \"https://duckduckgo.com/?q={}\"
+yt = \"\"
+");
+        assert!(l.errors.is_empty() && l.warnings.is_empty(), "{:?} {:?}", l.errors, l.warnings);
+        let s = &l.config.search.shortcuts;
+        assert!(s.contains_key("ddg") && !s.contains_key("yt") && s.contains_key("gh"), "{s:?}");
+        assert_eq!(l.config.search.web, "https://www.google.com/search?q={}");
+    }
+
+    #[test]
+    fn bad_shortcut_dropped_alone() {
+        let l = parse("[search]
+web = \"https://duckduckgo.com/?q={}\"
+[search.shortcuts]
+bad = \"ftp://x/{}\"
+\"a:b\" = \"https://x.test/?q={}\"
+w = \"https://x.test/?q={}\"
+ok = \"https://ok.test/?q={}\"
+");
+        let s = &l.config.search.shortcuts;
+        assert!(s.contains_key("ok") && !s.contains_key("bad") && !s.contains_key("a:b") && !s.contains_key("w"), "{s:?}");
+        assert_eq!(l.errors.len(), 3, "{:?}", l.errors);
+        assert!(l.errors.iter().any(|e| e.contains("bad")), "{:?}", l.errors);
+        assert_eq!(l.config.search.web, "https://duckduckgo.com/?q={}", "a bad shortcut never resets web");
     }
 
     #[test]
