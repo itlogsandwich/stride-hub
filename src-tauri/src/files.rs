@@ -92,6 +92,15 @@ pub fn walk(
     let mut list = FileList::new(roots, skip);
     let mut queue: VecDeque<PathBuf> = roots.iter().cloned().collect();
     while let Some(dir) = queue.pop_front() {
+        if stop() {
+            return (list, false); // also between folders: a run of empty ones is never stuck
+        }
+        // The live walk never lists a root whose listing lives in the cloud (children are
+        // checked below), so a keystroke can't wait on OneDrive.
+        let cloud = || std::fs::metadata(&dir).is_ok_and(|m| m.file_attributes() & RECALL_ON_OPEN != 0);
+        if skip_cloud_folders && roots.contains(&dir) && cloud() {
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else { continue }; // that folder only
         for entry in entries.flatten() {
             if stop() {
@@ -122,6 +131,7 @@ pub fn walk(
     }
     list.paths.shrink_to_fit();
     list.entries.shrink_to_fit();
+    list.built = Instant::now(); // when it was finished: a slow build isn't stale on arrival
     (list, true)
 }
 
@@ -306,9 +316,9 @@ fn below_normal_priority() {
 /// otherwise the full folder path.
 pub fn parent_label(path: &str, profile: &str) -> String {
     let parent = path.rsplit_once('\\').map_or("", |(p, _)| p);
-    let inside = parent.len() > profile.len()
-        && parent[..profile.len()].eq_ignore_ascii_case(profile)
-        && parent.as_bytes()[profile.len()] == b'\\';
+    // `get` rather than slicing: the profile's length may fall inside a multi-byte character.
+    let inside = parent.get(..profile.len()).is_some_and(|p| p.eq_ignore_ascii_case(profile))
+        && parent.as_bytes().get(profile.len()) == Some(&b'\\');
     if inside { parent[profile.len() + 1..].to_string() } else { parent.to_string() }
 }
 
@@ -330,8 +340,8 @@ pub fn known_roots(extra: &[String]) -> (Vec<PathBuf>, Vec<String>) {
             unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
         }
     }
-    candidates.extend(extra.iter().map(PathBuf::from));
-    tidy_roots(candidates, |root| unsafe { GetDriveTypeW(&windows::core::HSTRING::from(root)) })
+    let extra = extra.iter().map(PathBuf::from).collect();
+    tidy_roots(candidates, extra, |root| unsafe { GetDriveTypeW(&windows::core::HSTRING::from(root)) })
 }
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -340,21 +350,32 @@ const DRIVE_RAMDISK: u32 = 6;
 
 /// The folders to walk: absolute, local (fixed, removable or RAM drives), each once, none
 /// inside another. Everything refused gets a warning line for the panel.
-pub fn tidy_roots(candidates: Vec<PathBuf>, drive_type: impl Fn(&str) -> u32) -> (Vec<PathBuf>, Vec<String>) {
+/// Only `extra` (the user's `[files] folders`) ever warns: the built-in folders can't be fixed
+/// in config.toml. A drive that isn't there (unplugged: types 0 and 1) is skipped quietly.
+pub fn tidy_roots(builtin: Vec<PathBuf>, extra: Vec<PathBuf>, drive_type: impl Fn(&str) -> u32) -> (Vec<PathBuf>, Vec<String>) {
+    const DRIVE_UNKNOWN: u32 = 0;
+    const DRIVE_NO_ROOT_DIR: u32 = 1;
     let mut warnings = Vec::new();
     let mut ok: Vec<PathBuf> = Vec::new();
-    for c in candidates {
+    let tagged = builtin.into_iter().map(|p| (p, false)).chain(extra.into_iter().map(|p| (p, true)));
+    for (c, configured) in tagged {
         let text = c.to_string_lossy().replace('/', "\\");
         let drive = text.get(..3).filter(|d| d.as_bytes()[0].is_ascii_alphabetic() && &d[1..] == ":\\");
+        let kind = drive.map(&drive_type);
+        if kind.is_some_and(|k| k == DRIVE_UNKNOWN || k == DRIVE_NO_ROOT_DIR) {
+            continue;
+        }
         let reason = if text.starts_with("\\\\") {
             Some("network folders aren't searched")
-        } else if let Some(d) = drive {
-            (![DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_RAMDISK].contains(&drive_type(d))).then_some("only local drives are searched")
+        } else if let Some(k) = kind {
+            (![DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_RAMDISK].contains(&k)).then_some("only local drives are searched")
         } else {
             Some("use a full path, like D:\\Projects")
         };
         if let Some(why) = reason {
-            warnings.push(format!("config.toml [files] {text}: {why} (skipped)"));
+            if configured {
+                warnings.push(format!("config.toml [files] {text}: {why} (skipped)"));
+            }
             continue;
         }
         let lower = |p: &PathBuf| p.to_string_lossy().to_lowercase().trim_end_matches('\\').to_string();
@@ -533,7 +554,7 @@ mod tests {
     fn tidy_roots_refuses_network_relative_and_nested() {
         let drive = |root: &str| if root.starts_with('Z') { 4 } else if root.starts_with('E') { 5 } else { 3 };
         let candidates = [r"C:\Users\me\Documents", r"C:\Users\me\Documents\Work", r"\\srv\share", "//srv/share", r"Z:\net", r"E:\", "relative", r"D:\Projects", r"d:\projects"];
-        let (roots, warnings) = tidy_roots(candidates.iter().map(PathBuf::from).collect(), drive);
+        let (roots, warnings) = tidy_roots(Vec::new(), candidates.iter().map(PathBuf::from).collect(), drive);
         assert_eq!(roots, [PathBuf::from(r"C:\Users\me\Documents"), PathBuf::from(r"D:\Projects")]);
         assert_eq!(warnings.len(), 5, "{warnings:?}"); // two UNC, network Z:, CD E:, relative
         assert!(warnings.iter().any(|w| w.contains(r"\\srv\share")), "{warnings:?}");
@@ -634,6 +655,43 @@ mod tests {
         assert_eq!(parent_label(r"C:\Users\me\a.txt", me), r"C:\Users\me");
         assert_eq!(parent_label(r"D:\Projects\home\b.md", me), r"D:\Projects\home");
         assert_eq!(parent_label(r"C:\Users\meadow\c.txt", me), r"C:\Users\meadow");
+        // a multi-byte character where the profile's length ends must not panic
+        assert_eq!(parent_label(r"D:\Photo\日本\x.jpg", me), r"D:\Photo\日本");
+        assert_eq!(parent_label(r"C:\Users\Zoë\Documents\a.txt", r"C:\Users\Zoë"), "Documents");
+    }
+
+    #[test]
+    fn built_is_stamped_when_the_walk_ends() {
+        let t = Tree::new("stamp");
+        t.file("a.txt");
+        let start = Instant::now();
+        let (list, _) = walk(&[t.0.clone()], &[], CAP, false, || false, |_, _, _| {
+            std::thread::sleep(Duration::from_millis(60));
+            true
+        });
+        assert!(list.built >= start + Duration::from_millis(60), "a slow build must not count as stale on arrival");
+    }
+
+    #[test]
+    fn stop_is_checked_between_folders_too() {
+        let t = Tree::new("emptydirs");
+        for i in 0..30 {
+            std::fs::create_dir_all(t.0.join(format!("d{i}"))).unwrap();
+        }
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        // true from the 31st check: after the root's 30 entries, at the first empty folder.
+        let (_, finished) = walk(&[t.0.clone()], &[], CAP, false, || calls.fetch_add(1, SeqCst) >= 30, |_, _, _| true);
+        assert!(!finished, "a run of empty folders must still be interruptible");
+    }
+
+    #[test]
+    fn built_in_folders_never_warn_and_unplugged_drives_are_silent() {
+        let drive = |root: &str| match &root[..1] { "Z" => 4, "F" => 1, _ => 3 };
+        let builtin = [r"C:\Users\me\Desktop", r"Z:\Videos", r"\\srv\music", r"F:\Pictures"].map(PathBuf::from).to_vec();
+        let extra = [r"F:\", r"G:\Work"].map(PathBuf::from).to_vec();
+        let (roots, warnings) = tidy_roots(builtin, extra, drive);
+        assert_eq!(roots, [PathBuf::from(r"C:\Users\me\Desktop"), PathBuf::from(r"G:\Work")]);
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
