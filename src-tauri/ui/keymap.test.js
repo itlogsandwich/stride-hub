@@ -8,10 +8,11 @@ const CFG = {
   keys: {
     normalSequence: 'jk',
     sequenceTimeoutMs: 300,
-    insert: { up: ['Up'], down: ['Down'], open: ['Enter'], close: ['Escape'] },
+    insert: { up: ['Up'], down: ['Down'], open: ['Enter'], close: ['Escape'], alt: ['Ctrl+Enter'] },
     normal: {
       down: ['j', 'Down'], up: ['k', 'Up'], top: ['gg'], bottom: ['G'],
       open: ['l', 'Right', 'Enter'], insert: ['i'], help: ['?'], close: ['Escape'], settings: [','],
+      alt: ['o', 'Ctrl+Enter'],
     },
   },
 };
@@ -205,4 +206,52 @@ test('insert mode types calculator characters', () => {
   for (const ch of ['+', '-', '*', '/', '%', '^', '(', ')', '.', '0', '5', '9']) {
     assert.deepEqual(k.handle(key(ch, { shift: '+*%^()'.includes(ch) }), 0), { actions: [], preventDefault: false }, ch);
   }
+});
+
+test('ctrl+enter triggers alt in insert mode', () => {
+  assert.deepEqual(createKeymap(CFG).handle(key('Enter', { ctrl: true }), 0), { actions: [{ type: 'alt' }], preventDefault: true });
+});
+
+test('plain enter still opens', () => {
+  assert.deepEqual(acts(createKeymap(CFG).handle(key('Enter'), 0)), [{ type: 'open' }]);
+});
+
+test('o and ctrl+enter trigger alt in normal mode', () => {
+  const k = normalKm();
+  assert.deepEqual(acts(k.handle(key('o'), 100)), [{ type: 'alt' }]);
+  assert.deepEqual(acts(k.handle(key('Enter', { ctrl: true }), 200)), [{ type: 'alt' }]);
+});
+
+test('unbound ctrl keys pass through in insert mode (paste, select all)', () => {
+  const k = createKeymap(CFG);
+  for (const c of ['v', 'a', 'Backspace', 'j']) {
+    assert.deepEqual(k.handle(key(c, { ctrl: true }), 0), { actions: [], preventDefault: false });
+  }
+});
+
+test('ctrl keys never feed the jk sequence', () => {
+  const k = createKeymap(CFG);
+  k.handle(key('j'), 0);
+  assert.deepEqual(acts(k.handle(key('k', { ctrl: true }), 10)), []);
+  assert.equal(k.mode, 'insert');
+});
+
+test('altgr (ctrl+alt) always passes, so \ and @ type on european layouts', () => {
+  const k = createKeymap(CFG);
+  assert.deepEqual(k.handle(key('Enter', { ctrl: true, alt: true }), 0), { actions: [], preventDefault: false });
+  assert.deepEqual(k.handle(key('\\', { ctrl: true, alt: true }), 0), { actions: [], preventDefault: false });
+});
+
+test('ctrl+digit does not open rows in normal mode', () => {
+  assert.deepEqual(normalKm().handle(key('1', { ctrl: true }), 100), { actions: [], preventDefault: false });
+});
+
+test('ctrl bindings are case-insensitive', () => {
+  const cfg = { ...CFG, keys: { ...CFG.keys, insert: { ...CFG.keys.insert, alt: ['ctrl+enter'] } } };
+  assert.deepEqual(acts(createKeymap(cfg).handle(key('Enter', { ctrl: true }), 0)), [{ type: 'alt' }]);
+});
+
+test('a user binding of o keeps meaning open over alt', () => {
+  const cfg = { ...CFG, keys: { ...CFG.keys, normal: { ...CFG.keys.normal, alt: ['o'], open: ['o'] } } };
+  assert.deepEqual(acts(normalKm(cfg).handle(key('o'), 100)), [{ type: 'open' }]);
 });

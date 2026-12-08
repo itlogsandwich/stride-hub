@@ -258,7 +258,9 @@ fn search(query: String, state: State<AppState>) -> SearchResult {
 
 // async: runs off the main thread, so a slow shell launch never freezes the panel.
 #[tauri::command(async)]
-fn launch(id: String, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+/// `alt`: the second action (Ctrl+Enter). Rows without one do what Enter does.
+fn launch(id: String, alt: Option<bool>, app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let alt = alt.unwrap_or(false);
     match query::parse_id(&id).ok_or_else(|| "That can't be opened".to_string())? {
         // Checked before any index lookup, so `,` works even before the first scan finishes.
         Id::Settings => {
@@ -284,8 +286,21 @@ fn launch(id: String, app: AppHandle, state: State<AppState>) -> Result<(), Stri
         Id::Window { hwnd, pid } => wins::switch_to(hwnd, pid)?,
         Id::Command(typed) => {
             // Run with no lock held: a UAC prompt or a slow network path must not freeze search.
-            let exists = |p: &str| std::path::Path::new(p).exists();
-            let record = query::run_recorded(&typed, expand_env, exists, apps::run_command)?;
+            let record = if alt {
+                // In a terminal that stays open, so the output can be read (plan 0.4 §4.2).
+                let shell = state.loaded.lock().unwrap().config.run.shell.clone();
+                let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+                let expanded = expand_env(&typed);
+                if expanded.trim().is_empty() {
+                    return Err("Type a command to run".into());
+                }
+                let (program, args) = query::terminal_command(&shell, expanded.trim(), &root);
+                apps::run_command(&program, &args).map_err(|_| format!("Couldn't open {shell}"))?;
+                typed.trim().to_string()
+            } else {
+                let exists = |p: &str| std::path::Path::new(p).exists();
+                query::run_recorded(&typed, expand_env, exists, apps::run_command)?
+            };
             let mut history = state.history.lock().unwrap();
             history.record_command(&record);
             history.save(&state.history_path);

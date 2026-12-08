@@ -34,6 +34,8 @@ down = ["Down"]
 open = ["Enter"]
 # Close the launcher.
 close = ["Escape"]
+# Second action: run a > command in a terminal, or open a file's folder.
+alt = ["Ctrl+Enter"]
 
 # Keys in normal mode. Several letters, like "gg", are pressed one after another.
 # 1 to 9 always open the app in that row.
@@ -56,10 +58,17 @@ help = ["?"]
 close = ["Escape"]
 # Open this settings file.
 settings = [","]
+# Second action: run a > command in a terminal, or open a file's folder.
+alt = ["o", "Ctrl+Enter"]
 
 [search]
 # Web search used by the last row. {} is replaced by your search. "" turns the row off.
 web = "https://www.google.com/search?q={}"
+
+[run]
+# The terminal Ctrl+Enter runs a > command in: "cmd", "powershell" or "pwsh".
+# It opens in your default terminal app (Windows Terminal on Windows 11).
+shell = "cmd"
 
 [updates]
 # Check for a new Stride once a day (installed copies only). The tray's

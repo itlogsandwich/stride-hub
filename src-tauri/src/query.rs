@@ -115,6 +115,35 @@ pub fn run_recorded(
     Ok(typed.trim().to_string())
 }
 
+/// Program and arguments that run `typed` in a terminal that stays open (plan 0.4 A1).
+/// cmd: `/s /k "<typed>"`, since with `/s` cmd strips exactly the outer quotes and keeps the
+/// rest verbatim. PowerShell: `-EncodedCommand`, so argv parsing never sees the text at all.
+/// Full paths, so a planted cmd.exe in the working folder can't be picked.
+pub fn terminal_command(shell: &str, typed: &str, system_root: &str) -> (String, String) {
+    let encoded = || {
+        let utf16: Vec<u8> = typed.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        format!("-NoExit -EncodedCommand {}", base64(&utf16))
+    };
+    match shell {
+        "powershell" => (format!(r"{system_root}\System32\WindowsPowerShell\v1.0\powershell.exe"), encoded()),
+        "pwsh" => ("pwsh.exe".into(), encoded()),
+        _ => (format!(r"{system_root}\System32\cmd.exe"), format!(r#"/s /k "{typed}""#)),
+    }
+}
+
+/// Standard base64 with padding (RFC 4648), for PowerShell's `-EncodedCommand`.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { ABC[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+
 /// What `launch` was asked to act on. Calculator and info rows never come here: the page
 /// copies calculator answers itself, and info rows do nothing.
 #[derive(Debug, Clone, PartialEq)]
@@ -507,5 +536,53 @@ mod tests {
         assert_eq!(split("", none), None);
         assert_eq!(split("   ", none), None);
         assert_eq!(split(r#""""#, none), None);
+    }
+
+    #[test]
+    fn terminal_command_per_shell() {
+        let (p, a) = terminal_command("cmd", "dir", r"C:\Windows");
+        assert_eq!((p.as_str(), a.as_str()), (r"C:\Windows\System32\cmd.exe", r#"/s /k "dir""#));
+        let (p, a) = terminal_command("powershell", "ls", r"C:\Windows");
+        assert_eq!(p, r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        assert!(a.starts_with("-NoExit -EncodedCommand "), "{a}");
+        let (p, a) = terminal_command("pwsh", "ls", r"C:\Windows");
+        assert_eq!(p, "pwsh.exe");
+        assert!(a.starts_with("-NoExit -EncodedCommand "), "{a}");
+    }
+
+    fn system_root() -> String {
+        std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+    }
+
+    /// Runs the same cmd parsing as `/k` (with `/c`, so it exits) and returns what it printed.
+    fn through_cmd(typed: &str) -> std::process::Output {
+        use std::os::windows::process::CommandExt;
+        let (program, args) = terminal_command("cmd", typed, &system_root());
+        std::process::Command::new(program).raw_arg(args.replacen("/s /k", "/s /c", 1)).output().unwrap()
+    }
+
+    #[test]
+    fn cmd_s_switch_keeps_text_verbatim() {
+        let out = through_cmd(r#"echo "a & b" && echo second"#);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        assert_eq!(lines, [r#""a & b""#, "second"], "{text}");
+        let quoted = format!(r#""{}\System32\where.exe" "notepad.exe""#, system_root());
+        let out = through_cmd(&quoted);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn encoded_command_reaches_powershell_verbatim() {
+        let (program, args) = terminal_command("powershell", r#"Write-Output "a & b" "q r""#, &system_root());
+        let encoded = args.strip_prefix("-NoExit ").unwrap();
+        let out = std::process::Command::new(program)
+            .args(["-NoProfile", "-NonInteractive"])
+            .args(encoded.split(' '))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        assert_eq!(lines, ["a & b", "q r"], "{text}");
     }
 }

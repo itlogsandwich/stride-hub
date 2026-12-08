@@ -1,7 +1,7 @@
 // The launcher page: renders results and turns keymap actions into Rust calls (spec §6, §7).
 import { createKeymap } from './keymap.js';
 import { themeCss } from './theme.js';
-import { countLabel, emptyText, glyphFor, updateLine } from './rows.js';
+import { altNote, countLabel, emptyText, glyphFor, updateLine } from './rows.js';
 
 const { invoke, convertFileSrc } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -25,7 +25,7 @@ let searching = Promise.resolve(); // Enter waits for this, so it never opens a 
 const LABELS = { Up: '↑', ArrowUp: '↑', Down: '↓', ArrowDown: '↓', Left: '←', ArrowLeft: '←', Right: '→', ArrowRight: '→', Escape: 'esc', Esc: 'esc', Enter: 'enter', ' ': 'space' };
 const label = (k) => LABELS[k] ?? k;
 // Also the order the ? overlay lists them in.
-const ACTION_NAMES = { down: 'down', up: 'up', top: 'first row', bottom: 'last row', open: 'open', insert: 'type', help: 'keys', settings: 'settings', close: 'close' };
+const ACTION_NAMES = { down: 'down', up: 'up', top: 'first row', bottom: 'last row', open: 'open', insert: 'type', help: 'keys', settings: 'settings', alt: 'folder / terminal', close: 'close' };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -106,7 +106,9 @@ function renderRows() {
     li.setAttribute('aria-selected', String(i === sel));
     const text = el('div', 'text');
     text.append(el('div', 'name', r.name));
-    if (r.detail) text.append(el('div', 'detail', r.detail));
+    const altKey = cfg.keys.insert.alt?.[0];
+    const detail = [r.detail, altNote(r.kind, altKey && label(altKey))].filter(Boolean).join(' · ');
+    if (detail) text.append(el('div', 'detail', detail));
     li.append(rowIcon(r), text, rowHint(i));
     li.onmousedown = (e) => e.preventDefault(); // keep focus in the search box
     li.onclick = () => openRow(i);
@@ -190,7 +192,8 @@ function refresh() {
 
 // `i` is a row the user picked by number or click; null means "the selected row", read only
 // after the latest search lands, so a fast Enter never opens a row of an older list.
-async function openRow(i) {
+// `alt`: the second action (Ctrl+Enter): a command in a terminal, a file's folder.
+async function openRow(i, alt = false) {
   await searching;
   const r = rows[i ?? sel];
   if (!r || r.kind === 'info') return;
@@ -200,7 +203,7 @@ async function openRow(i) {
       await navigator.clipboard.writeText(r.id.slice('calc:'.length));
       await invoke('hide');
     } else {
-      await invoke('launch', { id: r.id });
+      await invoke('launch', { id: r.id, alt });
     }
   } catch (e) {
     error = r.kind === 'calc' ? "Couldn't copy the answer" : String(e); // stay open so the user sees why
@@ -221,6 +224,7 @@ function apply(a) {
     case 'top': sel = 0; break;
     case 'bottom': sel = Math.max(rows.length - 1, 0); break;
     case 'open': openRow(null); return;
+    case 'alt': openRow(null, true); return;
     case 'openIndex': openRow(a.index); return;
     case 'deleteBack': deleteBack(a.count); refresh(); return;
     case 'mode': break;

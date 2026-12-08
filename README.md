@@ -69,7 +69,7 @@ The start of what you type decides what Stride searches:
 **Commands:**
 - They run the way Win+R runs them: programs, folders, URLs, `ms-settings:` links, and `%VARIABLES%`.
 - Stride never runs anything as administrator; a program that needs it gets Windows' own prompt. While that prompt is up the panel closes, so if you cancel it, nothing seems to happen.
-- For a command whose output you want to read, start it with `cmd /k`, for example `> cmd /k git status`.
+- **To read a command's output,** press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> instead of Enter (or `o` in normal mode). It runs in a terminal that stays open, in your default terminal app. Choose `cmd`, `powershell` or `pwsh` with `[run] shell`.
 - Stride remembers your last 50 successful commands.
 
 ## Keys
@@ -82,6 +82,7 @@ Stride opens ready for typing (**INSERT** mode).
 | <kbd>↑</kbd> <kbd>↓</kbd> | move |
 | <kbd>Enter</kbd> | open the selected app |
 | <kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>9</kbd> | open the app in that row |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | second action: run a command in a terminal, or open a file's folder |
 | `jk` (quickly) | switch to normal mode |
 | <kbd>Esc</kbd> | close |
 
@@ -91,6 +92,7 @@ Stride opens ready for typing (**INSERT** mode).
 | `gg` / `G` | first / last row |
 | `l`, <kbd>→</kbd> or <kbd>Enter</kbd> | open the selected app |
 | `1`–`9` | open the app in that row |
+| `o` or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | second action: run a command in a terminal, or open a file's folder |
 | `i` | back to typing, keeping your search |
 | `?` | show every key |
 | `,` | open the settings file |
@@ -120,6 +122,9 @@ down = ["j", "Down"]            # remap anything
 
 [search]
 web = "https://www.google.com/search?q={}"   # any engine; {} is your search; "" turns it off
+
+[run]
+shell = "cmd"                   # Ctrl+Enter terminal: "cmd", "powershell" or "pwsh"
 
 [updates]
 check = true                    # look for a new Stride once a day

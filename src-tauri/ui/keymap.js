@@ -12,17 +12,29 @@ const ACTIONS = {
   help: { type: 'help' },
   insert: { type: 'mode', mode: 'insert' },
   settings: { type: 'settings' },
+  alt: { type: 'alt' }, // last: a key bound to both open and alt means open
 };
 
 // "Enter"/"ArrowDown"/"F2" are one named key; "gg" is a sequence of characters.
+// Letters compare lowercase; named keys get a capital ("enter" → "Enter", "down" → "ArrowDown").
+function ctrlToken(k) {
+  const name = k.length === 1 ? k.toLowerCase() : k[0].toUpperCase() + k.slice(1);
+  return `Ctrl+${ALIAS[name] ?? name}`;
+}
+
+// "Ctrl+Enter" is one token, matched only by a key pressed with Ctrl (case-insensitive prefix).
 function tokens(binding) {
+  const ctrl = /^ctrl\+(.+)$/i.exec(binding);
+  if (ctrl) return [ctrlToken(ctrl[1])];
   const b = ALIAS[binding] ?? binding;
   return b.length === 1 || /^[A-Z][A-Za-z0-9]+$/.test(b) ? [b] : [...b];
 }
 
+// In ACTIONS order, so which action a key shared by two of them triggers never depends on
+// the order the config's keys happen to arrive in.
 function bindings(map) {
-  return Object.entries(map ?? {}).flatMap(([name, keys]) =>
-    ACTIONS[name] ? keys.map((k) => ({ seq: tokens(k), action: ACTIONS[name] })) : []);
+  return Object.keys(ACTIONS).flatMap((name) =>
+    (map?.[name] ?? []).map((k) => ({ seq: tokens(k), action: ACTIONS[name] })));
 }
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -46,7 +58,14 @@ export function createKeymap(cfg) {
     },
     handle(ev, now) {
       // IME keys belong to the composition (Enter confirms text, it must not launch).
-      if (ev.composing || ev.ctrl || MODIFIERS.has(ev.key)) return PASS();
+      if (ev.composing || MODIFIERS.has(ev.key)) return PASS();
+      // Ctrl keys only ever match Ctrl+ bindings, so Ctrl+V, Ctrl+A etc. keep working and never
+      // feed the jk sequence. Ctrl+Alt is AltGr on European layouts (\, @, {): always typing.
+      if (ev.ctrl) {
+        if (ev.alt) return PASS();
+        const hit = (km.mode === 'insert' ? insertBinds : normalBinds).find((b) => same(b.seq, [ctrlToken(ev.key)]));
+        return hit ? result([hit.action], true) : PASS();
+      }
       return km.mode === 'insert' ? insertKey(ev, now) : normalKey(ev.key, true);
     },
   };

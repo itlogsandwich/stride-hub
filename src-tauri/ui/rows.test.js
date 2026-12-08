@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countLabel, emptyText, glyphFor, updateLine } from './rows.js';
+import { altNote, countLabel, emptyText, glyphFor, updateLine } from './rows.js';
 
 const r = (kind, name = 'x') => ({ kind, name });
 
@@ -40,4 +40,12 @@ test('first run says the apps are still being found', () => {
   assert.equal(emptyText('apps', true), 'Finding your apps…');
   assert.equal(emptyText('apps', false), 'No apps found');
   assert.equal(emptyText('windows', true), 'No windows');
+});
+
+test('alt note names the bound key per row kind', () => {
+  assert.equal(altNote('run', 'Ctrl+Enter'), 'Ctrl+Enter in terminal');
+  assert.equal(altNote('command', 'Ctrl+Enter'), 'Ctrl+Enter in terminal');
+  assert.equal(altNote('file', 'o'), 'o opens folder');
+  assert.equal(altNote('app', 'Ctrl+Enter'), '');
+  assert.equal(altNote('run', undefined), ''); // alt unbound: no hint
 });

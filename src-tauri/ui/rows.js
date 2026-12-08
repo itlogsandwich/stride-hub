@@ -15,6 +15,10 @@ export function emptyText(route, loading = false) {
   return loading ? 'Finding your apps…' : 'No apps found';
 }
 
+// What the second-action key does on this row, named with the user's own binding.
+const ALT = { run: 'in terminal', command: 'in terminal', file: 'opens folder' };
+export const altNote = (kind, key) => (key && ALT[kind] ? `${key} ${ALT[kind]}` : '');
+
 // The quiet line shown when an update is ready to install from the tray.
 export const updateLine = (version) => (version ? `Stride ${version} is ready — tray → Update` : '');
 

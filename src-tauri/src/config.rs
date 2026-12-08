@@ -27,6 +27,14 @@ pub struct Config {
     pub theme: Theme,
     pub search: Search,
     pub updates: Updates,
+    pub run: Run,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Run {
+    /// The shell Ctrl+Enter runs a `>` command in: cmd, powershell or pwsh.
+    pub shell: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -184,6 +192,11 @@ pub fn parse(text: &str) -> Loaded {
     if let Some(v) = part("updates", &defaults, &user, w, e, |_: &Updates| Ok(())) {
         config.updates = v;
     }
+    if let Some(v) = part("run", &defaults, &user, w, e, |r: &Run| {
+        if ["cmd", "powershell", "pwsh"].contains(&r.shell.as_str()) { Ok(()) } else { Err("shell must be cmd, powershell or pwsh".into()) }
+    }) {
+        config.run = v;
+    }
     Loaded { config, errors, warnings }
 }
 
@@ -309,6 +322,21 @@ check = \"no\"
 ");
         assert!(bad.config.updates.check);
         assert!(bad.errors[0].contains("updates"), "{:?}", bad.errors);
+    }
+
+    #[test]
+    fn run_shell_validated() {
+        assert_eq!(parse(DEFAULT_TOML).config.run.shell, "cmd");
+        let ok = parse("[run]
+shell = \"pwsh\"
+");
+        assert!(ok.errors.is_empty(), "{:?}", ok.errors);
+        assert_eq!(ok.config.run.shell, "pwsh");
+        let bad = parse("[run]
+shell = \"bash\"
+");
+        assert_eq!(bad.config.run.shell, "cmd");
+        assert!(bad.errors[0].contains("run"), "{:?}", bad.errors);
     }
 
     #[test]
