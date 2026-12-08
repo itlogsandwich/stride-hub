@@ -185,7 +185,7 @@ pub fn assemble(route: &Route, apps: Vec<Row>, web_template: &str, windows: Vec<
     let max = max.max(1);
     match route {
         Route::Apps(q) => {
-            let calc = crate::calc::is_calculation(q).then(|| calc_row(q)).flatten();
+            let calc = crate::calc::is_calculation(q).then(|| calc_row(q)).flatten().or_else(|| unit_row(q));
             let web = (!q.is_empty() && !web_template.is_empty())
                 .then(|| row(format!("web:{q}"), format!("Search the web for \u{201c}{q}\u{201d}"), web_host(web_template), "web"));
             if max == 1 {
@@ -198,7 +198,7 @@ pub fn assemble(route: &Route, apps: Vec<Row>, web_template: &str, windows: Vec<
             rows.extend(web);
             rows
         }
-        Route::Calc(expr) => vec![calc_row(expr).unwrap_or_else(|| {
+        Route::Calc(expr) => vec![calc_row(expr).or_else(|| unit_row(expr)).unwrap_or_else(|| {
             let msg = if crate::calc::eval(expr).is_some() { "Not a number" } else { "Not a calculation" };
             row(String::new(), msg.into(), String::new(), "info")
         })],
@@ -236,6 +236,13 @@ fn calc_row(expr: &str) -> Option<Row> {
     let v = crate::calc::eval(expr).filter(|v| v.is_finite())?;
     let shown = crate::calc::format(v);
     Some(row(format!("calc:{shown}"), format!("= {shown}"), format!("{expr} \u{00b7} Enter copies"), "calc"))
+}
+
+/// A unit conversion shown as the calculator row: Enter copies the number (plan 0.4 §4.3).
+fn unit_row(query: &str) -> Option<Row> {
+    let (v, unit) = crate::units::convert(query)?;
+    let shown = crate::calc::format(v);
+    Some(row(format!("calc:{shown}"), format!("= {shown} {unit}"), format!("{} \u{00b7} Enter copies", query.trim()), "calc"))
 }
 
 use crate::search::Row;
@@ -438,6 +445,17 @@ mod tests {
     }
 
     // ---- the calculator must not break anything else (plan §1.9) ----
+
+    #[test]
+    fn unit_row_tops_plain_search() {
+        let rows = assemble(&route("10 km in mi"), apps(2), WEB, vec![], &[], 8);
+        assert_eq!(rows[0].kind, "calc");
+        assert!(rows[0].id.starts_with("calc:6.21"), "{}", rows[0].id);
+        assert!(rows[0].name.ends_with(" mi"), "{}", rows[0].name);
+        let calc = assemble(&route("= 72 f to c"), vec![], WEB, vec![], &[], 8);
+        assert_eq!(calc[0].kind, "calc");
+        assert!(calc[0].id.starts_with("calc:22.2"), "{}", calc[0].id);
+    }
 
     #[test]
     fn calc_row_never_reorders_apps() {

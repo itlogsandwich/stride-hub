@@ -64,6 +64,9 @@ The start of what you type decides what Stride searches:
 - Results are tidy: `0.1+0.2` is `0.3`, and `sin(pi)` is `0`.
 - App names like `7-Zip` or `2048` never turn into sums.
 
+**Unit conversion:** type `10 km in mi`, `72 f to c` or `1.5 gb in mb` (`in` or `to`), and the answer is on top; Enter copies the number.
+- Length (mm cm m km in ft yd mi), weight (g kg oz lb), temperature (c f k), volume (ml l floz cup gal, US), data (b kb mb gb tb, 1024-based like Explorer), time (s min h day week) and speed (kmh mph ms, where `ms` is metres per second).
+
 **Windows:** `w`, Space, then Enter takes you back to the window you were just in, like Alt+Tab. Minimized windows are restored, and windows running as administrator can be switched to as well.
 
 **Commands:**

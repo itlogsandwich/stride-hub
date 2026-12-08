@@ -9,6 +9,7 @@ mod paths;
 mod query;
 mod search;
 mod tray;
+mod units;
 mod update;
 mod window;
 mod wins;
