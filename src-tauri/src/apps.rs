@@ -76,19 +76,21 @@ fn version_strings(path: &Path) -> Option<(String, String)> {
     }
     let mut buf = vec![0u8; size as usize];
     unsafe { GetFileVersionInfoW(&file, None, size, buf.as_mut_ptr().cast()) }.ok()?;
-    let query = |sub: &str| -> Option<&[u8]> {
+    let end = buf.as_ptr_range().end as usize;
+    // (pointer, length) into `buf`. `len` is in bytes for Translation and in UTF-16 units for
+    // strings; each caller clamps it to the buffer, since a malformed resource can overstate it.
+    let query = |sub: &str| -> Option<(usize, usize)> {
         let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
         let ok = unsafe { VerQueryValueW(buf.as_ptr().cast(), &HSTRING::from(sub), &mut ptr, &mut len) }.as_bool();
-        // ponytail: `len` is in bytes for Translation and in characters for strings; callers scale.
-        (ok && !ptr.is_null() && len > 0).then(|| unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) })
+        (ok && !ptr.is_null() && len > 0).then_some((ptr as usize, len as usize))
     };
     let text = |code: &str, key: &str| -> String {
-        let Some(bytes) = query(&format!(r"\StringFileInfo\{code}\{key}")) else { return String::new() };
-        // `len` counted UTF-16 units; re-read that many units from the same pointer.
-        let units = unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u16, bytes.len()) };
+        let Some((ptr, len)) = query(&format!(r"\StringFileInfo\{code}\{key}")) else { return String::new() };
+        let units = unsafe { std::slice::from_raw_parts(ptr as *const u16, clamp_units(len, ptr, end)) };
         String::from_utf16_lossy(units).split('\0').next().unwrap_or("").trim().to_string()
     };
     let mut codes: Vec<String> = query(r"\VarFileInfo\Translation")
+        .map(|(ptr, len)| unsafe { std::slice::from_raw_parts(ptr as *const u8, len.min(end.saturating_sub(ptr))) })
         .map(|t| t.chunks_exact(4).map(|c| format!("{:04x}{:04x}", u16::from_le_bytes([c[0], c[1]]), u16::from_le_bytes([c[2], c[3]]))).collect())
         .unwrap_or_default();
     codes.extend(["040904b0".into(), "040904e4".into()]);
@@ -126,13 +128,23 @@ fn target_strings(target: &str) -> (String, String) {
     strings
 }
 
+/// UTF-16 units that fit between `ptr` and the end of the buffer, at most `units`.
+fn clamp_units(units: usize, ptr: usize, buf_end: usize) -> usize {
+    units.min(buf_end.saturating_sub(ptr) / 2)
+}
+
+/// A comment that's empty or just repeats the name doesn't count: look at the program itself.
+fn needs_version_info(name: &str, comment: &str) -> bool {
+    comment.trim().is_empty() || squash(comment) == squash(name)
+}
+
 fn detail(item: &IShellItem, id: &str, name: &str) -> String {
     let i2 = item.cast::<IShellItem2>().ok();
     let get = |key| i2.as_ref().and_then(|i| unsafe { i.GetString(key) }.ok()).map(take_string).unwrap_or_default();
     let comment = get(&PKEY_Comment);
     let is_store = id.contains('!'); // packaged app ids are "Family!App"
     let (desc, company) =
-        if comment.trim().is_empty() && !is_store { target_strings(&get(&PKEY_Link_TargetParsingPath)) } else { Default::default() };
+        if needs_version_info(name, &comment) && !is_store { target_strings(&get(&PKEY_Link_TargetParsingPath)) } else { Default::default() };
     choose_detail(name, &comment, &desc, &company, is_store)
 }
 
@@ -385,6 +397,20 @@ mod tests {
         assert!(skip_target(r"C:\Users\me\OneDrive\tool.exe", 0x400000));
         assert!(skip_target(r"D:\tools\tool.exe", 0x1000));
         assert!(!skip_target(r"C:\Program Files\Mozilla Firefox\firefox.exe", 0x20));
+    }
+
+    #[test]
+    fn comment_equal_to_name_still_reads_version_info() {
+        assert!(needs_version_info("Postman", "Postman"));
+        assert!(needs_version_info("Postman", " "));
+        assert!(!needs_version_info("Postman", "API platform"));
+    }
+
+    #[test]
+    fn version_string_clamped_to_buffer() {
+        assert_eq!(clamp_units(100, 0, 50), 25);
+        assert_eq!(clamp_units(10, 0, 50), 10);
+        assert_eq!(clamp_units(10, 60, 50), 0);
     }
 
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);

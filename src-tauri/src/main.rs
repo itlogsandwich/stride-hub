@@ -160,18 +160,32 @@ fn expand_env(text: &str) -> String {
 fn request_icon(exe: String, icons: PathBuf) {
     // Programs being extracted, or that failed: each is tried once per run of Stride.
     static TRIED: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    {
-        let mut tried = TRIED.lock().unwrap();
-        if tried.contains(&exe) {
-            return;
-        }
-        tried.push(exe.clone());
+    if !remember_tried(&mut TRIED.lock().unwrap(), &exe) {
+        return;
     }
     std::thread::spawn(move || {
-        if apps::icon_for_path(&exe, &icons).is_some() {
-            TRIED.lock().unwrap().retain(|e| *e != exe); // done; the cache file answers from now on
+        // Done only if the cache file is fresh now: a failed refresh keeps the exe here, so it
+        // isn't retried on every keystroke.
+        let fresh = apps::icon_for_path(&exe, &icons)
+            .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+            .is_some_and(|m| !apps::icon_is_stale(m, SystemTime::now()));
+        if fresh {
+            TRIED.lock().unwrap().retain(|e| *e != exe);
         }
     });
+}
+
+/// Add `exe` to the tried list; false if it's already there. Capped at 500, oldest out, so a
+/// long-running Stride can't grow it without bound.
+fn remember_tried(tried: &mut Vec<String>, exe: &str) -> bool {
+    if tried.iter().any(|e| e == exe) {
+        return false;
+    }
+    if tried.len() >= 500 {
+        tried.remove(0);
+    }
+    tried.push(exe.to_string());
+    true
 }
 
 /// The open windows as rows: the one the user came from first (plan 0.2 §1.4).
@@ -347,4 +361,20 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running the launcher");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tried_list_is_capped() {
+        let mut tried = Vec::new();
+        for i in 0..501 {
+            assert!(remember_tried(&mut tried, &format!("p{i}")));
+        }
+        assert_eq!(tried.len(), 500);
+        assert!(!tried.contains(&"p0".to_string()));
+        assert!(!remember_tried(&mut tried, "p500"));
+    }
 }

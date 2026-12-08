@@ -18,7 +18,6 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
 
-/// Center horizontally on the monitor under the mouse, top edge a quarter of the way down.
 /// Left edge that centers the panel on a monitor. Windows rescales the panel when it lands on a
 /// monitor with different scaling, so center the width it will have there, not its width now.
 fn centered_left(mon_x: i32, mon_width: u32, width: u32, window_scale: f64, monitor_scale: f64) -> i32 {
@@ -26,6 +25,7 @@ fn centered_left(mon_x: i32, mon_width: u32, width: u32, window_scale: f64, moni
     mon_x + (mon_width as i32 - width) / 2
 }
 
+/// Center horizontally on the monitor under the mouse, top edge a quarter of the way down.
 fn place(app: &AppHandle, w: &WebviewWindow) {
     let monitor = app
         .cursor_position()

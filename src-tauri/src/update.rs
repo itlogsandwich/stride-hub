@@ -95,8 +95,9 @@ async fn check(app: &AppHandle, by_click: bool) {
             *s.last_check.lock().unwrap() = Some(SystemTime::now());
             match found {
                 Some(u) => {
-                    set_text(app, &format!("Update to {}", u.version), true);
-                    *s.found.lock().unwrap() = Some(u);
+                    let text = format!("Update to {}", u.version);
+                    *s.found.lock().unwrap() = Some(u); // before the text, so a pending flash can't reset it
+                    set_text(app, &text, true);
                 }
                 None if by_click => flash(app, "Stride is up to date"),
                 None => {}
@@ -118,6 +119,10 @@ async fn install(app: &AppHandle, mut update: Update) {
     update.timeout = Some(Duration::from_secs(600)); // the check's timeout isn't carried over
     if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
         eprintln!("update failed: {e}");
+        // on_before_exit hid the tray before the installer failed to start: bring it back.
+        if let Some(t) = app.tray_by_id("main") {
+            let _ = t.set_visible(true);
+        }
         set_text(app, "Update failed: try again", true);
     }
 }
@@ -125,6 +130,7 @@ async fn install(app: &AppHandle, mut update: Update) {
 /// The tray item: install the stored update, or check now. Runs off the UI thread.
 pub fn clicked(app: &AppHandle) {
     if app.state::<Updates>().busy.swap(true, SeqCst) {
+        flash(app, "Checking for updates…"); // the hourly check is running: say so
         return;
     }
     let app = app.clone();

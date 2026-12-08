@@ -273,7 +273,7 @@ window.addEventListener('blur', () => {
 // First run: the app scan finishes after the panel opened. Fill an empty list (this also
 // clears "Finding your apps…"); a visible list is never replaced under the user (spec §6.4).
 listen('index_updated', () => {
-  if (cfg && rows.length === 0) refresh();
+  if (cfg && (rows.length === 0 || loading)) refresh();
 });
 
 listen('shown', opened);
