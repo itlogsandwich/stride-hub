@@ -72,7 +72,7 @@ The start of what you type decides what Stride searches:
 
 **Files:** `/budget` finds files and folders by name, without the Windows Search index (it can stay off).
 - Searched: your Desktop, Documents, Downloads, Pictures, Music and Videos (both the OneDrive ones and the old local ones in your user folder), plus any folders or drives in `[files] folders`. Network folders aren't searched.
-- Stride lists names the first time you search, in about a second, keeps that list in memory (a few megabytes at most, capped at 100,000 files), and drops it 30 minutes after your last file search. Nothing runs in the background and nothing is written to disk.
+- Stride lists names the first time you search, in about a second, keeps that list in memory (a few megabytes for most people, about 15 MB at the very most: it stops at 100,000 files), and drops it 30 minutes after your last file search. Nothing runs in the background and nothing is written to disk.
 - OneDrive files that are online only are found by name but never downloaded.
 - Add a folder with `/` or `\` to match the path too: `/docs/personal/resume`.
 

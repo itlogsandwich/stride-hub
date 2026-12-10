@@ -139,7 +139,8 @@ pub fn walk(
 /// `/` becomes `\`, since that's how Windows paths are written.
 fn path_query(q: &str) -> (String, bool) {
     let by_path = q.contains(['\\', '/']);
-    (if by_path { q.replace('/', "\\") } else { q.to_string() }, by_path)
+    // The matcher reads `\ ` as an escaped space; in a path query it's always a separator.
+    (if by_path { q.replace('/', "\\").replace("\\ ", " \\") } else { q.to_string() }, by_path)
 }
 
 /// Best matches first: on the name, or on the whole path when the query has a `\` or `/`.
@@ -147,7 +148,7 @@ pub fn search(list: &FileList, query: &str, max: usize) -> Vec<usize> {
     let (query, by_path) = path_query(query);
     let mut fuzzy = crate::search::Fuzzy::new(&query);
     let mut hits: Vec<(u32, usize)> = (0..list.len())
-        .filter_map(|i| fuzzy.score(if by_path { list.path(i) } else { list.name(i) }).map(|s| (s, i)))
+        .filter_map(|i| fuzzy.score(if by_path { strip_profile(list.path(i), &PROFILE) } else { list.name(i) }).map(|s| (s, i)))
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     hits.into_iter().take(max).map(|(_, i)| i).collect()
@@ -252,7 +253,7 @@ impl FileSearch {
         let (path_q, by_path) = path_query(q);
         let mut fuzzy = crate::search::Fuzzy::new(&path_q);
         let stop = || Instant::now() > deadline || self.live_seq.load(SeqCst) != seq;
-        let (found, _) = walk(roots, skip, LIVE_MAX, true, stop, |path, name, _| fuzzy.score(if by_path { path } else { name }).is_some());
+        let (found, _) = walk(roots, skip, LIVE_MAX, true, stop, |path, name, _| fuzzy.score(if by_path { strip_profile(path, &PROFILE) } else { name }).is_some());
         let hits = hits(&found, &search(&found, q, max));
         if self.live_seq.load(SeqCst) == seq {
             *self.live.lock().unwrap() = hits.iter().map(|h| h.path.clone()).collect(); // replaced, never added to
@@ -323,11 +324,20 @@ fn below_normal_priority() {
 /// otherwise the full folder path.
 pub fn parent_label(path: &str, profile: &str) -> String {
     let parent = path.rsplit_once('\\').map_or("", |(p, _)| p);
-    // `get` rather than slicing: the profile's length may fall inside a multi-byte character.
-    let inside = parent.get(..profile.len()).is_some_and(|p| p.eq_ignore_ascii_case(profile))
-        && parent.as_bytes().get(profile.len()) == Some(&b'\\');
-    if inside { parent[profile.len() + 1..].to_string() } else { parent.to_string() }
+    strip_profile(parent, profile).to_string()
 }
+
+/// `path` without the leading `<profile>\`, if it's inside the profile; else unchanged.
+pub fn strip_profile<'a>(path: &'a str, profile: &str) -> &'a str {
+    // `get` rather than slicing: the profile's length may fall inside a multi-byte character.
+    let inside = !profile.is_empty()
+        && path.get(..profile.len()).is_some_and(|p| p.eq_ignore_ascii_case(profile))
+        && path.as_bytes().get(profile.len()) == Some(&b'\\');
+    if inside { &path[profile.len() + 1..] } else { path }
+}
+
+/// The user's profile folder, read once: path searches match below it, like the rows show.
+static PROFILE: LazyLock<String> = LazyLock::new(|| std::env::var("USERPROFILE").unwrap_or_default());
 
 /// Desktop, Documents, Downloads, Pictures, Music and Videos (wherever the user moved them),
 /// plus `[files] folders`, tidied. Warnings name what was skipped.
@@ -358,7 +368,10 @@ pub fn known_roots(extra: &[String]) -> (Vec<PathBuf>, Vec<String>) {
 /// `%USERPROFILE%\Documents` often still holds files. Missing folders are skipped by the walk.
 fn with_profile_folders(mut known: Vec<PathBuf>, profile: &Path) -> Vec<PathBuf> {
     if !profile.as_os_str().is_empty() {
-        known.extend(["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"].map(|n| profile.join(n)));
+        // A junction here is usually a link to the moved folder itself: walking it would list
+        // that tree twice. Like the walk, never follow one.
+        let is_link = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+        known.extend(["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"].map(|n| profile.join(n)).into_iter().filter(|p| !is_link(p)));
     }
     known
 }
@@ -582,6 +595,39 @@ mod tests {
         assert!(all.contains(&PathBuf::from(r"C:\Users\me\Documents")), "OneDrive users' old local Documents is searched too: {all:?}");
         let (roots, _) = tidy_roots(all, Vec::new(), |_| 3);
         assert_eq!(roots.iter().filter(|r| r.ends_with("Downloads")).count(), 1, "no duplicates: {roots:?}");
+    }
+
+    #[test]
+    fn profile_folder_junction_is_not_listed_twice() {
+        let t = Tree::new("pjunction");
+        t.file(r"OneDrive\Documents\a.txt");
+        std::fs::create_dir_all(t.0.join("me")).unwrap();
+        let link = t.0.join(r"me\Documents");
+        let made = std::process::Command::new("cmd").arg("/c").arg("mklink").arg("/J").arg(&link).arg(t.0.join(r"OneDrive\Documents")).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
+        let all = with_profile_folders(vec![t.0.join(r"OneDrive\Documents")], &t.0.join("me"));
+        assert!(!all.contains(&link), "the junction is the same folder: {all:?}");
+        assert!(all.contains(&t.0.join(r"me\Downloads")), "{all:?}");
+        let _ = std::fs::remove_dir(&link);
+    }
+
+    #[test]
+    fn strip_profile_keeps_what_the_row_shows() {
+        let me = r"C:\Users\me";
+        assert_eq!(strip_profile(r"C:\Users\me\Downloads\a.pdf", me), r"Downloads\a.pdf");
+        assert_eq!(strip_profile(r"c:\users\ME\Documents\b.md", me), r"Documents\b.md");
+        assert_eq!(strip_profile(r"C:\Users\meadow\c.txt", me), r"C:\Users\meadow\c.txt");
+        assert_eq!(strip_profile(r"D:\Projects\x", me), r"D:\Projects\x");
+        assert_eq!(strip_profile(r"D:\Photo\日本\x.jpg", me), r"D:\Photo\日本\x.jpg");
+    }
+
+    #[test]
+    fn space_after_a_slash_still_separates() {
+        let t = Tree::new("slashspace");
+        t.file(r"Personal\Resume\cv.pdf");
+        let (list, _) = all(&[t.0.clone()], &[], CAP);
+        let hits: Vec<&str> = search(&list, "personal/ resume", 10).into_iter().map(|i| list.name(i)).collect();
+        assert!(hits.contains(&"Resume"), "{hits:?}");
     }
 
     #[test]
