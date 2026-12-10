@@ -71,10 +71,10 @@ The start of what you type decides what Stride searches:
 - Length (mm cm m km in ft yd mi), weight (g kg oz lb), temperature (c f k), volume (ml l floz cup gal, US), data (b kb mb gb tb, 1024-based like Explorer), time (s min h day week) and speed (kmh mph ms, where `ms` is metres per second).
 
 **Files:** `/budget` finds files and folders by name, without the Windows Search index (it can stay off).
-- Searched: your Desktop, Documents, Downloads, Pictures, Music and Videos, plus any folders or drives in `[files] folders`. Network folders aren't searched.
-- Stride lists names the first time you search, in about a second, keeps that list in memory (under a megabyte for most people, capped at 100,000 files), and drops it 30 minutes after your last file search. Nothing runs in the background and nothing is written to disk.
+- Searched: your Desktop, Documents, Downloads, Pictures, Music and Videos (both the OneDrive ones and the old local ones in your user folder), plus any folders or drives in `[files] folders`. Network folders aren't searched.
+- Stride lists names the first time you search, in about a second, keeps that list in memory (a few megabytes at most, capped at 100,000 files), and drops it 30 minutes after your last file search. Nothing runs in the background and nothing is written to disk.
 - OneDrive files that are online only are found by name but never downloaded.
-- Add `\` to match the folder too: `/finance\notes`.
+- Add a folder with `/` or `\` to match the path too: `/docs/personal/resume`.
 
 **Windows:** `w`, Space, then Enter takes you back to the window you were just in, like Alt+Tab. Minimized windows are restored, and windows running as administrator can be switched to as well.
 

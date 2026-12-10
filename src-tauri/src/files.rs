@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::os::windows::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -135,10 +135,17 @@ pub fn walk(
     (list, true)
 }
 
-/// Best matches first: on the name, or on the whole path when the query has a `\`.
+/// A query with a `\` or `/` matches the whole path (`personal/resume`), else just the name.
+/// `/` becomes `\`, since that's how Windows paths are written.
+fn path_query(q: &str) -> (String, bool) {
+    let by_path = q.contains(['\\', '/']);
+    (if by_path { q.replace('/', "\\") } else { q.to_string() }, by_path)
+}
+
+/// Best matches first: on the name, or on the whole path when the query has a `\` or `/`.
 pub fn search(list: &FileList, query: &str, max: usize) -> Vec<usize> {
-    let mut fuzzy = crate::search::Fuzzy::new(query);
-    let by_path = query.contains('\\');
+    let (query, by_path) = path_query(query);
+    let mut fuzzy = crate::search::Fuzzy::new(&query);
     let mut hits: Vec<(u32, usize)> = (0..list.len())
         .filter_map(|i| fuzzy.score(if by_path { list.path(i) } else { list.name(i) }).map(|s| (s, i)))
         .collect();
@@ -242,8 +249,8 @@ impl FileSearch {
     fn live_walk(&self, q: &str, roots: &[PathBuf], skip: &[String], max: usize) -> Vec<FileHit> {
         let seq = self.live_seq.fetch_add(1, SeqCst) + 1;
         let deadline = Instant::now() + LIVE_BUDGET;
-        let by_path = q.contains('\\');
-        let mut fuzzy = crate::search::Fuzzy::new(q);
+        let (path_q, by_path) = path_query(q);
+        let mut fuzzy = crate::search::Fuzzy::new(&path_q);
         let stop = || Instant::now() > deadline || self.live_seq.load(SeqCst) != seq;
         let (found, _) = walk(roots, skip, LIVE_MAX, true, stop, |path, name, _| fuzzy.score(if by_path { path } else { name }).is_some());
         let hits = hits(&found, &search(&found, q, max));
@@ -340,8 +347,20 @@ pub fn known_roots(extra: &[String]) -> (Vec<PathBuf>, Vec<String>) {
             unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
         }
     }
+    let profile = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+    let candidates = with_profile_folders(candidates, &profile);
     let extra = extra.iter().map(PathBuf::from).collect();
     tidy_roots(candidates, extra, |root| unsafe { GetDriveTypeW(&windows::core::HSTRING::from(root)) })
+}
+
+/// The known folders plus the same six under the profile itself. Once OneDrive backs up
+/// Documents, Windows points "Documents" at `OneDrive\Documents`, but the old local
+/// `%USERPROFILE%\Documents` often still holds files. Missing folders are skipped by the walk.
+fn with_profile_folders(mut known: Vec<PathBuf>, profile: &Path) -> Vec<PathBuf> {
+    if !profile.as_os_str().is_empty() {
+        known.extend(["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"].map(|n| profile.join(n)));
+    }
+    known
 }
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -542,6 +561,30 @@ mod tests {
     }
 
     #[test]
+    fn search_with_forward_slash_matches_path() {
+        let t = Tree::new("slashsearch");
+        t.file(r"Personal\Resume\Tiu_Resume_2026.pdf");
+        t.file(r"Work\Resume\old.pdf");
+        let (list, _) = all(&[t.0.clone()], &[], CAP);
+        let hits: Vec<&str> = search(&list, "personal/resume", 10).into_iter().map(|i| list.path(i)).collect();
+        assert!(hits.first().is_some_and(|p| p.contains(r"Personal\Resume")), "{hits:?}");
+        let fs = searcher(60_000, 0);
+        let live = fs.query("personal/resume/tiu", &[t.0.clone()], &[], 8, || {});
+        assert_eq!(live.hits.first().map(|h| h.name.as_str()), Some("Tiu_Resume_2026.pdf"), "the live walk reads / too");
+    }
+
+    #[test]
+    fn local_profile_folders_join_the_known_ones() {
+        let me = Path::new(r"C:\Users\me");
+        let known = vec![PathBuf::from(r"C:\Users\me\OneDrive\Documents"), PathBuf::from(r"C:\Users\me\Downloads")];
+        let all = with_profile_folders(known, me);
+        assert!(all.contains(&PathBuf::from(r"C:\Users\me\OneDrive\Documents")), "{all:?}");
+        assert!(all.contains(&PathBuf::from(r"C:\Users\me\Documents")), "OneDrive users' old local Documents is searched too: {all:?}");
+        let (roots, _) = tidy_roots(all, Vec::new(), |_| 3);
+        assert_eq!(roots.iter().filter(|r| r.ends_with("Downloads")).count(), 1, "no duplicates: {roots:?}");
+    }
+
+    #[test]
     fn contains_only_listed_paths() {
         let t = Tree::new("contains");
         let f = t.file("a.txt");
@@ -711,8 +754,12 @@ mod tests {
         eprintln!("roots {roots:?} warnings {warnings:?}");
         eprintln!("{} entries, capped {}, finished {finished}, {:?}, {} KB", list.len(), list.capped, t.elapsed(), list.bytes() / 1024);
         let t = std::time::Instant::now();
-        let hits = search(&list, "notes", 8);
-        eprintln!("search 'notes': {} hits in {:?}", hits.len(), t.elapsed());
+        let q = std::env::var("STRIDE_Q").unwrap_or_else(|_| "notes".into());
+        let hits = search(&list, &q, 8);
+        eprintln!("search {q:?}: {} hits in {:?}", hits.len(), t.elapsed());
+        for &i in hits.iter().take(3) {
+            eprintln!("  {}", list.path(i));
+        }
     }
 
     fn memory_kb() -> (u64, u64) {
