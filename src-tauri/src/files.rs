@@ -135,6 +135,12 @@ pub fn walk(
     (list, true)
 }
 
+/// Nothing to search for: empty, or only separators and spaces (`//`). Shows the hint and
+/// never starts file search.
+pub fn is_blank(q: &str) -> bool {
+    q.trim_matches(['/', '\\', ' ']).is_empty()
+}
+
 /// A query with a `\` or `/` matches the whole path (`personal/resume`), else just the name.
 /// `/` becomes `\`, since that's how Windows paths are written.
 fn path_query(q: &str) -> (String, bool) {

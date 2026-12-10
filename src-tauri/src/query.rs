@@ -263,7 +263,7 @@ pub fn assemble(
             hits.into_iter().take(max).map(|(_, w)| w).collect()
         }
         // File rows come in ranked through `apps`; an empty `/` only says what to do.
-        Route::Files(q) if q.is_empty() => vec![row(String::new(), "Type to search your files".into(), String::new(), "info")],
+        Route::Files(q) if crate::files::is_blank(q) => vec![row(String::new(), "Type to search your files".into(), String::new(), "info")],
         Route::Files(_) => apps.into_iter().take(max).collect(),
         Route::Command(rest) => {
             let mut rows = Vec::new();
@@ -431,6 +431,9 @@ mod tests {
         let rows = asm(&route("/"), vec![], WEB, vec![], &[], 8);
         assert_eq!(kinds(&rows), ["info"]);
         assert_eq!(rows[0].name, "Type to search your files");
+        for only_separators in ["//", "/ / ", "/\\"] {
+            assert_eq!(kinds(&asm(&route(only_separators), apps(3), WEB, vec![], &[], 8)), ["info"], "{only_separators}");
+        }
         let found = asm(&route("/x"), apps(12), WEB, vec![], &[], 8);
         assert_eq!(found.len(), 8, "file rows arrive through the apps parameter, capped at max");
         assert!(found.iter().all(|r| r.kind != "web"), "no web row in file search");

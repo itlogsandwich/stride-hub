@@ -264,7 +264,7 @@ fn file_icon(hit: &FileHit, icons: &Path) -> Option<String> {
 /// Rows for a `/` search, plus (capped, loading). A lone `/` never touches file search, so it
 /// builds nothing and starts no thread (plan 0.4 A10).
 fn file_rows(fs: &Arc<FileSearch>, q: &str, cfg: &config::Files, max: usize, on_built: impl FnOnce() + Send + 'static) -> (Vec<Row>, bool, bool) {
-    if q.is_empty() {
+    if files::is_blank(q) {
         return (Vec::new(), false, false);
     }
     let (roots, _) = files::known_roots(&cfg.folders);
@@ -467,8 +467,10 @@ mod tests {
     fn lone_slash_never_touches_file_search() {
         let fs = Arc::new(FileSearch::new(std::time::Duration::from_millis(10), std::time::Duration::ZERO));
         let cfg = config::parse(config::DEFAULT_TOML).config.files;
-        let (rows, capped, loading) = file_rows(&fs, "", &cfg, 8, || {});
-        assert!(rows.is_empty() && !capped && !loading);
+        for q in ["", "/", r" / \ "] {
+            let (rows, capped, loading) = file_rows(&fs, q, &cfg, 8, || {});
+            assert!(rows.is_empty() && !capped && !loading, "{q}");
+        }
         assert!(!fs.has_list() && !fs.building.load(SeqCst) && !fs.dropper.load(SeqCst));
     }
 
